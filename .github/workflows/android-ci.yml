@@ -93,31 +93,9 @@ jobs:
 
           if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
             echo "Configuring release signing from repository secrets..."
-            export DROIDCAR_SIGNING_DIR="$signing_dir"
-            python3 - <<'PYTHON'
-import base64
-import os
-from pathlib import Path
-
-keystore = Path(os.environ["DROIDCAR_SIGNING_DIR"]) / "release.jks"
-encoded = "".join(os.environ["KEYSTORE_BASE64"].split())
-keystore.write_bytes(base64.b64decode(encoded, validate=True))
-
-def java_property(value):
-    units = value.encode("utf-16-be")
-    return "".join(r"\u" + units[i:i + 2].hex() for i in range(0, len(units), 2))
-
-properties = {
-    "storeFile": str(keystore),
-    "storePassword": os.environ["KEYSTORE_PASSWORD"],
-    "keyAlias": os.environ["KEY_ALIAS"],
-    "keyPassword": os.environ["KEY_PASSWORD"],
-}
-Path("keystore.properties").write_text(
-    "".join(f"{key}={java_property(value)}\n" for key, value in properties.items()),
-    encoding="ascii",
-)
-PYTHON
+            echo "$KEYSTORE_BASE64" | base64 -d > "$signing_dir/release.jks"
+            printf "storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n" \
+              "$signing_dir/release.jks" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
           else
             echo "Repository signing secrets not configured; generating a release signing keystore on runner..."
             KEYSTORE_FILE="$signing_dir/release.jks"
@@ -134,12 +112,8 @@ PYTHON
               -keypass "$KEY_PASS" \
               -dname "CN=DroidCar Release, OU=DroidCar, O=DroidCar, L=Automotive, ST=Automotive, C=US"
 
-            cat <<EOF > keystore.properties
-storeFile=$KEYSTORE_FILE
-storePassword=$STORE_PASS
-keyAlias=$KEY_ALIAS
-keyPassword=$KEY_PASS
-EOF
+            printf "storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n" \
+              "$KEYSTORE_FILE" "$STORE_PASS" "$KEY_ALIAS" "$KEY_PASS" > keystore.properties
           fi
 
           unset KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD
@@ -282,7 +256,6 @@ EOF
               echo "- Release build for DroidCar ${VERSION}"
               echo
             fi
-            echo
             echo "## Download and verify"
             echo
             echo "Release-signed APK: \`${APK}\` (${APK_SIZE})"
