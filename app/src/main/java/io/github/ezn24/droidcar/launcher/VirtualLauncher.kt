@@ -713,7 +713,10 @@ object VirtualLauncher {
     ): DashboardSplit {
         val main = if (vertical) height else width
         val cross = if (vertical) width else height
-        val fraction = DisplayPrefs.fixedMapFraction(percent) ?: dashSplitFractionFor(main, cross, vertical)
+        val fraction =
+            (if (vertical) DisplayPrefs.verticalFixedMapFraction(percent) else null)
+                ?: DisplayPrefs.fixedMapFraction(percent)
+                ?: dashSplitFractionFor(main, cross, vertical)
         val geometry = dashSplitGeom(main, fraction)
         val breadth = (cross - CARD_MARGIN_PX * 2).coerceAtLeast(1)
         return if (vertical) {
@@ -725,6 +728,20 @@ object VirtualLauncher {
 
     private fun splitFor(percent: Int): DashboardSplit {
         val raw = dashboardSplit(appAreaWidth, appAreaHeight, appLeftPx, splitVertical, percent)
+        if (splitVertical) {
+            val ctx = lastAttach?.context
+            val panels = if (ctx != null) DisplayPrefs.verticalPanelCount(ctx) else 2
+            if (panels == 1) {
+                val usable = (appAreaHeight - CARD_MARGIN_PX * 2).coerceAtLeast(1)
+                return raw.copy(fraction = 1f, center = appAreaHeight.toFloat(), height = usable)
+            }
+            if (panels == 3 && ctx != null) {
+                val thirdShare = DisplayPrefs.verticalThirdPanelPercent(ctx) / 100f
+                val adjustedFraction = (raw.fraction * (1f - thirdShare)).coerceIn(0.25f, 0.72f)
+                val geom = dashSplitGeom(appAreaHeight, adjustedFraction)
+                return raw.copy(fraction = adjustedFraction, center = geom.splitCenter, height = geom.tileLen)
+            }
+        }
         val c = appInsets()
         val main = if (splitVertical) appAreaHeight else appAreaWidth
         val start = if (splitVertical) c.top else c.left
@@ -1734,7 +1751,12 @@ object VirtualLauncher {
         splitVertical = layout.splitVertical
         // The bottom dock is thinner than the side bar (Android Auto style): thickness is multiplied with the dock display
         // density, so content shrinks proportionally without overflow
-        val dockScale = DockPrefs.widthPercent(context) / 100f * if (layout.dockAtBottom) BOTTOM_DOCK_FACTOR else 1f
+        val verticalDockFactor =
+            if (layout.splitVertical) DisplayPrefs.verticalDockScale(context) / 100f else 1f
+        val dockScale =
+            DockPrefs.widthPercent(context) / 100f *
+                (if (layout.dockAtBottom) BOTTOM_DOCK_FACTOR else 1f) *
+                verticalDockFactor
         val thicknessPx =
             (DOCK_WIDTH_DP * density * dockScale)
                 .toInt()
@@ -1745,6 +1767,14 @@ object VirtualLauncher {
         dockOnRight = !dockAtBottom && DockPrefs.rightHandDrive(context)
         // Layout scale must precede all geometry derivation (margins / gap / corner radius all follow it)
         DashMetrics.configure(totalWidth, totalHeight)
+        if (layout.splitVertical) {
+            DashMetrics.configureVertical(
+                DisplayPrefs.verticalGapPercent(context),
+                DisplayPrefs.verticalCornerPercent(context),
+            )
+        } else {
+            DashMetrics.resetVertical()
+        }
         streamWidthPx = totalWidth
         streamHeightPx = totalHeight
         // The phone settings' car preview draws this car's shape outside a session too
@@ -1782,7 +1812,13 @@ object VirtualLauncher {
         // Tile size = SPLIT draw rectangle; the margin uniformly uses the contract value CARD_MARGIN_PX (do not hard-code numbers again).
         // Prefer the car's fixed preset if set. Preview, displays and touch all use the same map fraction.
         // Tile main-axis length (landscape = width, portrait = height) = ratio x usable length.
-        split = splitFor(DisplayPrefs.mapShare(context))
+        val initialMapShare =
+            if (splitVertical) {
+                DisplayPrefs.verticalMapShare(context).takeIf { it != 0 } ?: DisplayPrefs.mapShare(context)
+            } else {
+                DisplayPrefs.mapShare(context)
+            }
+        split = splitFor(initialMapShare)
         log(
             "LAUNCHER: dashboard layout canvas=${totalWidth}x$totalHeight layout=$layout scale=${"%.2f".format(DashMetrics.scale)} " +
                 "map ratio=${"%.2f".format(dashSplitFraction)}",
@@ -3086,7 +3122,12 @@ object VirtualLauncher {
         val renderer = composer ?: return
         mapResizeExecutor.execute {
             if (lastAttach !== session || composer !== renderer) return@execute
-            val percent = DisplayPrefs.mapShare(session.context)
+            val percent =
+                if (splitVertical) {
+                    DisplayPrefs.verticalMapShare(session.context).takeIf { it != 0 } ?: DisplayPrefs.mapShare(session.context)
+                } else {
+                    DisplayPrefs.mapShare(session.context)
+                }
             applySplit(renderer, percent)
         }
     }

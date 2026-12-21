@@ -116,10 +116,17 @@ fun CarPreview(
         val px = w / canvasW.toFloat()
         val short = minOf(canvasW, canvasH).toFloat()
         val metric = (short / 720f).coerceIn(0.4f, 3f)
-        val margin = px * 10f * metric
-        val gap = px * 10f * metric
-        val corner = px * 24f * metric
-        val dockScale = dockWidthPercent / 100f * if (layout.dockAtBottom) VirtualLauncher.BOTTOM_DOCK_FACTOR else 1f
+        val vertical = layout.splitVertical
+        val gapFactor = if (vertical) DisplayPrefs.verticalGapPercent(context) / 100f else 1f
+        val cornerFactor = if (vertical) DisplayPrefs.verticalCornerPercent(context) / 100f else 1f
+        val verticalDockFactor = if (vertical) DisplayPrefs.verticalDockScale(context) / 100f else 1f
+        val margin = px * 10f * metric * gapFactor
+        val gap = px * 10f * metric * gapFactor
+        val corner = px * 24f * metric * cornerFactor
+        val dockScale =
+            dockWidthPercent / 100f *
+                (if (layout.dockAtBottom) VirtualLauncher.BOTTOM_DOCK_FACTOR else 1f) *
+                verticalDockFactor
         val thickness = px * maxOf(126f * short / 540f * dockScale, 80f * dockScale)
         val dockBottom = layout.dockAtBottom
         val glassBlur = (dockBlur / 100f * 12f).dp
@@ -137,17 +144,31 @@ fun CarPreview(
         val areaX = if (dockBottom || right) 0.dp else thickness
         val areaW = if (dockBottom) w else w - thickness
         val areaH = if (dockBottom) h - thickness else h
-        val vertical = layout.splitVertical
         val main = if (vertical) areaH else areaW
         val cross = if (vertical) areaW else areaH
         val usable = main - margin * 2 - gap
         val mediaLen =
             (cross - margin * 2) * if (vertical) VirtualLauncher.MEDIA_CARD_ASPECT_PORTRAIT else VirtualLauncher.MEDIA_CARD_ASPECT_LANDSCAPE
+        val effectiveShare =
+            mapShare ?: if (vertical) {
+                DisplayPrefs.verticalMapShare(context).takeIf { it != 0 } ?: DisplayPrefs.mapShare(context)
+            } else {
+                DisplayPrefs.mapShare(context)
+            }
         val fraction =
-            DisplayPrefs.fixedMapFraction(mapShare ?: DisplayPrefs.mapShare(context))
+            (if (vertical) DisplayPrefs.verticalFixedMapFraction(effectiveShare) else null)
+                ?: DisplayPrefs.fixedMapFraction(effectiveShare)
                 ?: (1f - mediaLen / usable).coerceIn(VirtualLauncher.ADAPTIVE_SPLIT_MIN, VirtualLauncher.ADAPTIVE_SPLIT_MAX)
-        val mapLen = usable * fraction
-        val cardLen = usable - mapLen
+        val panelCount = if (vertical) DisplayPrefs.verticalPanelCount(context) else 2
+        val thirdReserve =
+            if (vertical && panelCount == 3) {
+                (usable - gap) * (DisplayPrefs.verticalThirdPanelPercent(context) / 100f)
+            } else {
+                0.dp
+            }
+        val activeUsable = if (vertical && panelCount == 3) (usable - thirdReserve - gap).coerceAtLeast(16.dp) else usable
+        val mapLen = if (vertical && panelCount == 1) main - margin * 2 else activeUsable * fraction
+        val cardLen = (activeUsable - mapLen).coerceAtLeast(0.dp)
         val crossLen = cross - margin * 2
 
         fun rect(
@@ -155,22 +176,28 @@ fun CarPreview(
             len: Dp,
         ): Array<Dp> = if (vertical) arrayOf(areaX + margin, start, crossLen, len) else arrayOf(areaX + start, margin, len, crossLen)
         // Swapping slides the two cards past each other (the setup guide's spring)
-        val mapStart = margin + (cardLen + gap) * shift
+        val mapStart = if (vertical && panelCount == 1) margin else margin + (cardLen + gap) * shift
         val cardStart = margin + (mapLen + gap) * (1f - shift)
         Tile(rect(mapStart, mapLen), corner, scheme.primaryContainer, scheme.onPrimaryContainer, R.drawable.ic_menu_map)
-        if (showWallpaper) {
-            // The music card is frosted glass on the car (user 2026-12-07: show the glass setting on it)
-            val card = rect(cardStart, cardLen)
-            Glass(card, corner, backdrop, glassBlur, tint = 0f, sheen = 0.16f) {
-                Icon(
-                    painterResource(R.drawable.ic_music),
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(minOf(card[2], card[3]) * 0.3f),
-                )
+        if (!(vertical && panelCount == 1)) {
+            if (showWallpaper) {
+                // The music card is frosted glass on the car (user 2026-12-07: show the glass setting on it)
+                val card = rect(cardStart, cardLen)
+                Glass(card, corner, backdrop, glassBlur, tint = 0f, sheen = 0.16f) {
+                    Icon(
+                        painterResource(R.drawable.ic_music),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(minOf(card[2], card[3]) * 0.3f),
+                    )
+                }
+            } else {
+                Tile(rect(cardStart, cardLen), corner, scheme.tertiaryContainer, scheme.onTertiaryContainer, R.drawable.ic_music)
             }
-        } else {
-            Tile(rect(cardStart, cardLen), corner, scheme.tertiaryContainer, scheme.onTertiaryContainer, R.drawable.ic_music)
+        }
+        if (vertical && panelCount == 3 && thirdReserve > 8.dp) {
+            val thirdStart = margin + activeUsable + gap * 2
+            Tile(rect(thirdStart, thirdReserve), corner, scheme.secondaryContainer, scheme.onSecondaryContainer, R.drawable.ic_car)
         }
 
         // Dock: the strip, or the floating pill (margin off the screen edges, flush with the app area, round ends)
@@ -346,10 +373,16 @@ internal fun CoveredPreview(
     }
 }
 
-/** The connected car's canvas, else the last car's, else 1920x720. */
+/** The connected car's canvas, else an explicit portrait Ram profile, else the last car's, else 1920x720. */
 private fun previewCanvas(context: android.content.Context): Pair<Int, Int> {
     if (VirtualLauncher.streamWidthPx > 0 && VirtualLauncher.streamHeightPx > 0) {
         return VirtualLauncher.streamWidthPx to VirtualLauncher.streamHeightPx
+    }
+    val chosen =
+        io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile
+            .selected(context)
+    if (chosen != io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.AUTO && chosen.portrait) {
+        return chosen.widthPx to chosen.heightPx
     }
     val p = context.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
     val w = p.getInt(VirtualLauncher.KEY_LAST_CANVAS_W, 0)

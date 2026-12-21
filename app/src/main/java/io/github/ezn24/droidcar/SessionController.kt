@@ -1360,7 +1360,11 @@ object SessionController {
                     ScreenDimmer.enterDimNow()
                     phoneScreenOff = true
                     appendLog(
-                        "SCREEN: real screen-off entered (dim cover carries touch detection - tap the cover to wake, no power key needed)",
+                        "SCREEN: black OLED dim cover entered (keeps display energized for stable 60fps; double-tap to wake)",
+                    )
+                } else if (DisplayPrefs.fps(ctx) >= 60) {
+                    appendLog(
+                        "SCREEN: skipping hardware panel power-off so stream stays at 60fps (grant overlay permission for black OLED cover)",
                     )
                 } else {
                     // Dim cover unavailable (missing overlay permission): degrade to bare power-off; with no touch wake-up the power key is the only way

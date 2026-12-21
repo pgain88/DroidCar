@@ -274,6 +274,203 @@ object DisplayPrefs {
             .applyMapShare()
     }
 
+    // ---- Vertical (portrait) screen layout customization ----
+
+    const val VERTICAL_MAP_SHARE_MIN = 30
+    const val VERTICAL_MAP_SHARE_MAX = 80
+    const val VERTICAL_MAP_SHARE_DEFAULT = 0 // 0 = Auto
+
+    const val VERTICAL_DOCK_SCALE_MIN = 60
+    const val VERTICAL_DOCK_SCALE_MAX = 140
+    const val VERTICAL_DOCK_SCALE_DEFAULT = 100
+
+    const val VERTICAL_GAP_MIN = 50
+    const val VERTICAL_GAP_MAX = 200
+    const val VERTICAL_GAP_DEFAULT = 100
+
+    const val VERTICAL_CORNER_MIN = 0
+    const val VERTICAL_CORNER_MAX = 180
+    const val VERTICAL_CORNER_DEFAULT = 100
+
+    private const val KEY_VERTICAL_MAP_SHARE = "vertical_map_share"
+    private const val KEY_VERTICAL_DOCK_SCALE = "vertical_dock_scale"
+    private const val KEY_VERTICAL_GAP = "vertical_gap_percent"
+    private const val KEY_VERTICAL_CORNER = "vertical_corner_percent"
+
+    fun verticalFixedMapFraction(percent: Int): Float? =
+        percent.takeIf { it in VERTICAL_MAP_SHARE_MIN..VERTICAL_MAP_SHARE_MAX }?.div(100f)
+
+    fun verticalMapShare(context: Context): Int {
+        val raw =
+            context
+                .getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getInt(KEY_VERTICAL_MAP_SHARE, VERTICAL_MAP_SHARE_DEFAULT)
+        return if (raw == 0) 0 else raw.coerceIn(VERTICAL_MAP_SHARE_MIN, VERTICAL_MAP_SHARE_MAX)
+    }
+
+    fun setVerticalMapShare(
+        context: Context,
+        percent: Int,
+    ) {
+        val value = if (percent == 0) 0 else percent.coerceIn(VERTICAL_MAP_SHARE_MIN, VERTICAL_MAP_SHARE_MAX)
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_VERTICAL_MAP_SHARE, value)
+            .apply()
+        io.github.ezn24.droidcar.launcher.VirtualLauncher
+            .applyMapShare()
+    }
+
+    fun verticalDockScale(context: Context): Int =
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .getInt(KEY_VERTICAL_DOCK_SCALE, VERTICAL_DOCK_SCALE_DEFAULT)
+            .coerceIn(VERTICAL_DOCK_SCALE_MIN, VERTICAL_DOCK_SCALE_MAX)
+
+    fun setVerticalDockScale(
+        context: Context,
+        percent: Int,
+    ) {
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_VERTICAL_DOCK_SCALE, percent.coerceIn(VERTICAL_DOCK_SCALE_MIN, VERTICAL_DOCK_SCALE_MAX))
+            .apply()
+    }
+
+    fun verticalGapPercent(context: Context): Int =
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .getInt(KEY_VERTICAL_GAP, VERTICAL_GAP_DEFAULT)
+            .coerceIn(VERTICAL_GAP_MIN, VERTICAL_GAP_MAX)
+
+    fun setVerticalGapPercent(
+        context: Context,
+        percent: Int,
+    ) {
+        val clamped = percent.coerceIn(VERTICAL_GAP_MIN, VERTICAL_GAP_MAX)
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_VERTICAL_GAP, clamped)
+            .apply()
+        if (io.github.ezn24.droidcar.launcher.VirtualLauncher.splitVertical) {
+            io.github.ezn24.droidcar.render.DashMetrics
+                .configureVertical(clamped, verticalCornerPercent(context))
+        }
+    }
+
+    fun verticalCornerPercent(context: Context): Int =
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .getInt(KEY_VERTICAL_CORNER, VERTICAL_CORNER_DEFAULT)
+            .coerceIn(VERTICAL_CORNER_MIN, VERTICAL_CORNER_MAX)
+
+    fun setVerticalCornerPercent(
+        context: Context,
+        percent: Int,
+    ) {
+        val clamped = percent.coerceIn(VERTICAL_CORNER_MIN, VERTICAL_CORNER_MAX)
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_VERTICAL_CORNER, clamped)
+            .apply()
+        if (io.github.ezn24.droidcar.launcher.VirtualLauncher.splitVertical) {
+            io.github.ezn24.droidcar.render.DashMetrics
+                .configureVertical(verticalGapPercent(context), clamped)
+        }
+    }
+
+    const val VERTICAL_PANEL_COUNT_DEFAULT = 2
+    const val VERTICAL_THIRD_PERCENT_MIN = 15
+    const val VERTICAL_THIRD_PERCENT_MAX = 45
+    const val VERTICAL_THIRD_PERCENT_DEFAULT = 22
+    const val THIRD_PANEL_TELEMETRY = "telemetry"
+    const val THIRD_PANEL_TPMS = "tpms"
+    const val THIRD_PANEL_MEDIA_MINI = "media_mini"
+    const val THIRD_PANEL_PARKED_PIP = "parked_pip"
+
+    private const val KEY_VERTICAL_PANEL_COUNT = "vertical_panel_count"
+    private const val KEY_VERTICAL_THIRD_PERCENT = "vertical_third_panel_percent"
+    private const val KEY_VERTICAL_THIRD_CONTENT = "vertical_third_panel_content"
+
+    fun verticalPanelCount(context: Context): Int =
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .getInt(KEY_VERTICAL_PANEL_COUNT, VERTICAL_PANEL_COUNT_DEFAULT)
+            .coerceIn(1, 3)
+
+    fun setVerticalPanelCount(
+        context: Context,
+        count: Int,
+    ) {
+        val clamped = count.coerceIn(1, 3)
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_VERTICAL_PANEL_COUNT, clamped)
+            .apply()
+        io.github.ezn24.droidcar.launcher.VirtualLauncher
+            .applyMapShare()
+    }
+
+    fun verticalThirdPanelPercent(context: Context): Int =
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .getInt(KEY_VERTICAL_THIRD_PERCENT, VERTICAL_THIRD_PERCENT_DEFAULT)
+            .coerceIn(VERTICAL_THIRD_PERCENT_MIN, VERTICAL_THIRD_PERCENT_MAX)
+
+    fun setVerticalThirdPanelPercent(
+        context: Context,
+        percent: Int,
+    ) {
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_VERTICAL_THIRD_PERCENT, percent.coerceIn(VERTICAL_THIRD_PERCENT_MIN, VERTICAL_THIRD_PERCENT_MAX))
+            .apply()
+        io.github.ezn24.droidcar.launcher.VirtualLauncher
+            .applyMapShare()
+    }
+
+    fun verticalThirdPanelContent(context: Context): String =
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .getString(KEY_VERTICAL_THIRD_CONTENT, THIRD_PANEL_TELEMETRY)
+            ?: THIRD_PANEL_TELEMETRY
+
+    fun setVerticalThirdPanelContent(
+        context: Context,
+        content: String,
+    ) {
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_VERTICAL_THIRD_CONTENT, content)
+            .apply()
+    }
+
+    fun resetVerticalLayout(context: Context) {
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_VERTICAL_MAP_SHARE, VERTICAL_MAP_SHARE_DEFAULT)
+            .putInt(KEY_VERTICAL_DOCK_SCALE, VERTICAL_DOCK_SCALE_DEFAULT)
+            .putInt(KEY_VERTICAL_GAP, VERTICAL_GAP_DEFAULT)
+            .putInt(KEY_VERTICAL_CORNER, VERTICAL_CORNER_DEFAULT)
+            .putInt(KEY_VERTICAL_PANEL_COUNT, VERTICAL_PANEL_COUNT_DEFAULT)
+            .putInt(KEY_VERTICAL_THIRD_PERCENT, VERTICAL_THIRD_PERCENT_DEFAULT)
+            .putString(KEY_VERTICAL_THIRD_CONTENT, THIRD_PANEL_TELEMETRY)
+            .apply()
+        val launcher = io.github.ezn24.droidcar.launcher.VirtualLauncher
+        if (launcher.splitVertical) {
+            io.github.ezn24.droidcar.render.DashMetrics.resetVertical()
+            launcher.applyMapShare()
+        }
+    }
+
     fun setDashboardLayout(
         context: Context,
         value: String,

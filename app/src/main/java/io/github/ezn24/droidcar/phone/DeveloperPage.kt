@@ -1,14 +1,19 @@
 package io.github.ezn24.droidcar.phone
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,12 +37,14 @@ import io.github.ezn24.droidcar.R
 import io.github.ezn24.droidcar.SessionController
 import io.github.ezn24.droidcar.aa.AndroidAutoController
 import io.github.ezn24.droidcar.aa.ClusterProbe
+import io.github.ezn24.droidcar.aa.ClusterVideoMirror
 import io.github.ezn24.droidcar.airplay.VisibleArea
 import io.github.ezn24.droidcar.audio.AudioTestPlayer
 import io.github.ezn24.droidcar.input.HidNavigation
 import io.github.ezn24.droidcar.input.VehicleButtonPrefs
 import io.github.ezn24.droidcar.launcher.settings.DisplayPrefs
 import io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile
+import io.github.ezn24.droidcar.util.ParkStateGate
 import io.github.ezn24.droidcar.phone.ui.Defaults
 import io.github.ezn24.droidcar.phone.ui.InfoRow
 import io.github.ezn24.droidcar.phone.ui.PillButton
@@ -79,6 +86,10 @@ fun DeveloperPage(
     var powerPreset by remember { mutableStateOf(DevOptionsPrefs.powerPreset(context)) }
     var fpsCap by remember { mutableIntStateOf(DevOptionsPrefs.fpsCap(context)) }
     var hidRaw by remember { mutableStateOf(DisplayPrefs.hidRawLog(context)) }
+    var clusterMirrorExp by remember { mutableStateOf(DevOptionsPrefs.experimentalClusterMirror(context)) }
+    var parkedPipExp by remember { mutableStateOf(DevOptionsPrefs.experimentalParkedPip(context)) }
+    var useMetricUnits by remember { mutableStateOf(DevOptionsPrefs.telemetryMetric(context)) }
+    var parkedPipApp by remember { mutableStateOf(DevOptionsPrefs.experimentalParkedPipApp(context)) }
 
     // Audio A/B Test Suite state
     var rateA by remember { mutableIntStateOf(44_100) }
@@ -195,6 +206,101 @@ fun DeveloperPage(
             }
         }
 
+        // ---- Experimental Lab: Cluster Mirror, Parked-Only PiP & Audio Suite ----
+        item { SectionTitle("Experimental Features & Studio Audio") }
+        item {
+            val parkState = ParkStateGate.evaluate(cluster)
+            val previewBmp =
+                remember(cluster, useMetricUnits) {
+                    ClusterVideoMirror.renderClusterBitmap(cluster, width = 800, height = 300, useMetric = useMetricUnits).asImageBitmap()
+                }
+            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(Defaults.SpaceLarge), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Live Cluster Video Preview", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Image(
+                        bitmap = previewBmp,
+                        contentDescription = "Live cluster display mirror preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().aspectRatio(8f / 3f).clip(RoundedCornerShape(Defaults.CornerMedium)),
+                    )
+                    InfoRow(
+                        "Cluster Mirror",
+                        if (cluster.clusterMirrorActive) "Streaming ${cluster.clusterResolution} (${cluster.clusterFramesSent} frames)" else if (cluster.clusterVideoAdvertised) "Sink detected — reconnect with toggle ON" else "Standby (waiting for cluster sink)",
+                    )
+                    InfoRow(
+                        "Park Safety Gate",
+                        parkState.label + (parkedPipApp?.let { " · App: $it" } ?: ""),
+                    )
+                    Text(
+                        "Parked-only PiP uses genuine live vehicle sensors (parking brake, gear, and speed) with no override or spoof.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton(
+                            text = "Audio Suite & EQ",
+                            onClick = { model.route = AUDIO_SUITE_ROUTE },
+                            tone = PillTone.Primary,
+                            modifier = Modifier.weight(1f),
+                            height = 48.dp,
+                        )
+                        PillButton(
+                            text = "1/2/3-Panel Editor",
+                            onClick = { model.route = VERTICAL_LAYOUT_ROUTE },
+                            tone = PillTone.Tonal,
+                            modifier = Modifier.weight(1f),
+                            height = 48.dp,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(Defaults.SpaceSmall))
+            SettingsGroup(
+                listOf(
+                    { s ->
+                        SettingsSwitchItem(
+                            title = "Cluster video mirroring (experimental)",
+                            subtitle = "Stream dedicated live gauges to head-unit cluster sinks (displayType != 0)",
+                            checked = clusterMirrorExp,
+                            onToggle = {
+                                clusterMirrorExp = it
+                                DevOptionsPrefs.setExperimentalClusterMirror(context, it)
+                                model.snack(if (it) "Cluster mirror enabled for next AA connect" else "Cluster mirror disabled")
+                            },
+                            icon = R.drawable.ic_menu_display,
+                            shape = s,
+                        )
+                    },
+                    { s ->
+                        SettingsSwitchItem(
+                            title = "Parked-only entertainment PiP",
+                            subtitle = "Strictly locked while moving or not in Park (sensor-gated)",
+                            checked = parkedPipExp,
+                            onToggle = {
+                                parkedPipExp = it
+                                DevOptionsPrefs.setExperimentalParkedPip(context, it)
+                            },
+                            icon = R.drawable.ic_car,
+                            shape = s,
+                        )
+                    },
+                    { s ->
+                        SettingsSwitchItem(
+                            title = "Metric telemetry units",
+                            subtitle = if (useMetricUnits) "km/h · °C · km" else "MPH · °F · mi · PSI",
+                            checked = useMetricUnits,
+                            onToggle = {
+                                useMetricUnits = it
+                                DevOptionsPrefs.setTelemetryMetric(context, it)
+                            },
+                            icon = R.drawable.ic_speed,
+                            shape = s,
+                        )
+                    },
+                ),
+            )
+        }
+
         // ---- Ram Display Profiles & Safe-Area Adjuster ----
         item { SectionTitle("Ram Uconnect 5 Display & Safe Area") }
         item {
@@ -235,6 +341,12 @@ fun DeveloperPage(
                         safeInsets = safeInsets.copy(right = next)
                         RamDisplayProfile.setSafeInsets(context, selectedProfile, safeInsets)
                     }
+                    PillButton(
+                        text = "Open Vertical Layout Editor",
+                        onClick = { model.route = VERTICAL_LAYOUT_ROUTE },
+                        tone = PillTone.Primary,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     PillButton(
                         text = "Reset Safe Area to 0%",
                         onClick = {

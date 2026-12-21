@@ -89,7 +89,6 @@ import io.github.ezn24.droidcar.launcher.settings.ConnectProtocol
 import io.github.ezn24.droidcar.launcher.settings.ConnectProtocolPrefs
 import io.github.ezn24.droidcar.launcher.settings.DisplayPrefs
 import io.github.ezn24.droidcar.launcher.settings.SettingsMenus
-import io.github.ezn24.droidcar.legal.DisclaimerDialog
 import io.github.ezn24.droidcar.legal.DisclaimerPrefs
 import io.github.ezn24.droidcar.media.NotificationAccess
 import io.github.ezn24.droidcar.nav.NavAccessibilityAccess
@@ -119,7 +118,6 @@ import io.github.ezn24.droidcar.phone.ui.pressClickable
 import io.github.ezn24.droidcar.phone.ui.sharedAxisZEnter
 import io.github.ezn24.droidcar.phone.ui.sharedAxisZExit
 import io.github.ezn24.droidcar.shizuku.ShizukuGate
-import io.github.ezn24.droidcar.ui.DarkMessageDialog
 import io.github.ezn24.droidcar.ui.WallpaperPresets
 import io.github.ezn24.droidcar.ui.WallpaperStore
 import io.github.ezn24.droidcar.util.Bg
@@ -155,7 +153,6 @@ object SetupPrefs {
 class SetupActivity : AppCompatActivity() {
     private enum class Page {
         WELCOME,
-        DISCLAIMER,
         PERMISSIONS,
         PROTOCOL,
         CAR,
@@ -186,7 +183,11 @@ class SetupActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        index = savedInstanceState?.getInt(KEY_PAGE, 0) ?: 0
+        // Skip first-setup disclaimer/warning gates so users go straight into configuring the app.
+        if (!DisclaimerPrefs.hasAcceptedCurrent(this)) {
+            DisclaimerPrefs.accept(this)
+        }
+        index = (savedInstanceState?.getInt(KEY_PAGE, 0) ?: 0).coerceIn(0, pages.lastIndex)
         runCatching { rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuListener) }
         enableEdgeToEdge()
         setContent {
@@ -199,8 +200,6 @@ class SetupActivity : AppCompatActivity() {
                     when {
                         route != null -> route = null
                         index > 0 -> go(index - 1)
-                        // Leaving before the disclaimer was accepted leaves the app, the same as declining it
-                        !DisclaimerPrefs.hasAcceptedCurrent(this@SetupActivity) -> finishAffinity()
                         else -> finish()
                     }
                 }
@@ -245,30 +244,11 @@ class SetupActivity : AppCompatActivity() {
     }
 
     private fun onNext() {
-        when (pages[index]) {
-            Page.DISCLAIMER -> if (!DisclaimerPrefs.hasAcceptedCurrent(this)) return showDisclaimer()
-            Page.PERMISSIONS ->
-                if (ShizukuGate.state(this) != ShizukuGate.State.READY) {
-                    DarkMessageDialog.show(
-                        activity = this,
-                        title = getString(R.string.setup_perm_shizuku),
-                        message = getString(R.string.setup_shizuku_needed),
-                        actions =
-                            listOf(
-                                DarkMessageDialog.Action(getString(R.string.setup_back)) {},
-                                DarkMessageDialog.Action(getString(R.string.setup_continue_anyway), DarkMessageDialog.Emphasis.PRIMARY) {
-                                    go(index + 1)
-                                },
-                            ),
-                    )
-                    return
-                }
-            Page.DONE -> {
-                SetupPrefs.markDone(this)
-                finish()
-                return
-            }
-            else -> Unit
+        if (pages[index] == Page.DONE) {
+            DisclaimerPrefs.accept(this)
+            SetupPrefs.markDone(this)
+            finish()
+            return
         }
         go(index + 1)
     }
@@ -296,15 +276,9 @@ class SetupActivity : AppCompatActivity() {
                     PillButton(stringResource(R.string.setup_back), { go(index - 1) }, tone = PillTone.Outlined)
                 }
                 Spacer(Modifier.weight(1f))
-                val accepted = remember(tick, index) { DisclaimerPrefs.hasAcceptedCurrent(this@SetupActivity) }
+                val nextLabel = if (pages[index] == Page.DONE) R.string.setup_finish else R.string.setup_next
                 PillButton(
-                    stringResource(
-                        when {
-                            pages[index] == Page.DONE -> R.string.setup_finish
-                            pages[index] == Page.DISCLAIMER && !accepted -> R.string.setup_disclaimer_read
-                            else -> R.string.setup_next
-                        },
-                    ),
+                    stringResource(nextLabel),
                     { onNext() },
                     icon = if (pages[index] == Page.DONE) R.drawable.ic_check_solid else R.drawable.ic_chev_right,
                 )
@@ -349,7 +323,6 @@ class SetupActivity : AppCompatActivity() {
         val content: LazyListScope.() -> Unit =
             when (page) {
                 Page.WELCOME -> welcome()
-                Page.DISCLAIMER -> disclaimer()
                 Page.PERMISSIONS -> permissions()
                 Page.PROTOCOL -> protocol()
                 Page.CAR -> car()
@@ -413,26 +386,6 @@ class SetupActivity : AppCompatActivity() {
             }
             header(R.string.setup_welcome_title, R.string.setup_welcome_body, centered = true)
         }
-
-    @Composable
-    private fun disclaimer(): LazyListScope.() -> Unit {
-        val accepted = remember(tick) { DisclaimerPrefs.hasAcceptedCurrent(this) }
-        return {
-            header(R.string.setup_disclaimer_title, R.string.setup_disclaimer_body)
-            item {
-                StatusRow(
-                    stringResource(R.string.setup_disclaimer_title),
-                    null,
-                    R.drawable.ic_doc,
-                    accepted,
-                    stringResource(R.string.setup_disclaimer_read),
-                    RoundedCornerShape(Defaults.CornerLargeIncreased),
-                ) {
-                    showDisclaimer()
-                }
-            }
-        }
-    }
 
     @Composable
     private fun permissions(): LazyListScope.() -> Unit {
@@ -542,7 +495,7 @@ class SetupActivity : AppCompatActivity() {
      */
     @Composable
     private fun protocol(): LazyListScope.() -> Unit {
-        var chosen by remember { mutableStateOf(ConnectProtocolPrefs.get(this)) }
+        var chosen by remember(tick) { mutableStateOf(ConnectProtocolPrefs.get(this)) }
         val options =
             listOf(
                 Triple(ConnectProtocol.CARPLAY, R.string.setup_proto_carplay, R.string.setup_proto_carplay_desc),
@@ -663,11 +616,12 @@ class SetupActivity : AppCompatActivity() {
 
     @Composable
     private fun connection(): LazyListScope.() -> Unit {
-        var auto by remember { mutableStateOf(AutoConnectPrefs.enabled(this)) }
-        var play by remember { mutableStateOf(DisplayPrefs.autoPlayOnConnect(this)) }
-        var wait by remember { mutableStateOf(DisplayPrefs.waitForReconnect(this)) }
+        var auto by remember(tick) { mutableStateOf(AutoConnectPrefs.enabled(this)) }
+        var autoLaunch by remember(tick) { mutableStateOf(AutoConnectPrefs.autoLaunchApp(this)) }
+        var play by remember(tick) { mutableStateOf(DisplayPrefs.autoPlayOnConnect(this)) }
+        var wait by remember(tick) { mutableStateOf(DisplayPrefs.waitForReconnect(this)) }
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
-        var fake by remember { mutableStateOf(prefs.getBoolean("alwaysOn", true)) }
+        var fake by remember(tick) { mutableStateOf(prefs.getBoolean("alwaysOn", true)) }
 
         fun setLock(value: Boolean) {
             fake = value
@@ -684,6 +638,12 @@ class SetupActivity : AppCompatActivity() {
                                 auto = it
                                 AutoConnectPrefs.setEnabled(this@SetupActivity, it)
                             }, shape = s, icon = R.drawable.ic_bluetooth, subtitle = stringResource(R.string.setup_auto_connect_desc))
+                        },
+                        { s ->
+                            SettingsSwitchItem(stringResource(R.string.auto_launch_app_title), autoLaunch, {
+                                autoLaunch = it
+                                AutoConnectPrefs.setAutoLaunchApp(this@SetupActivity, it)
+                            }, shape = s, icon = R.drawable.ic_car, subtitle = stringResource(R.string.auto_launch_app_desc))
                         },
                         { s ->
                             SettingsSwitchItem(stringResource(R.string.md_auto_play), play, {
@@ -728,7 +688,7 @@ class SetupActivity : AppCompatActivity() {
 
     @Composable
     private fun dashboard(): LazyListScope.() -> Unit {
-        var swapped by remember {
+        var swapped by remember(tick) {
             mutableStateOf(
                 getSharedPreferences("settings", MODE_PRIVATE).getBoolean("dashboardPanesSwapped", false),
             )
@@ -926,8 +886,8 @@ class SetupActivity : AppCompatActivity() {
 
     @Composable
     private fun extras(): LazyListScope.() -> Unit {
-        var cluster by remember { mutableStateOf(NavAccessibilityAccess.enabledByUser(this)) }
-        var dot by remember { mutableStateOf(AssistiveDot.enabled(this)) }
+        var cluster by remember(tick) { mutableStateOf(NavAccessibilityAccess.enabledByUser(this)) }
+        var dot by remember(tick) { mutableStateOf(AssistiveDot.enabled(this)) }
         return {
             header(R.string.setup_extras_title)
             item {
@@ -1118,19 +1078,6 @@ class SetupActivity : AppCompatActivity() {
     }
 
     // ---- Actions ----
-
-    private fun showDisclaimer() {
-        DisclaimerDialog.show(
-            activity = this,
-            requireAcceptance = true,
-            deadlineAt = SystemClock.elapsedRealtime() + DisclaimerDialog.COUNTDOWN_MS,
-            onDecline = { finishAffinity() },
-            onDismiss = {
-                tick++
-                if (DisclaimerPrefs.hasAcceptedCurrent(this) && pages[index] == Page.DISCLAIMER) go(index + 1)
-            },
-        )
-    }
 
     private fun setClusterNavigation(enabled: Boolean) {
         val app = applicationContext

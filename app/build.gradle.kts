@@ -78,11 +78,8 @@ val keystoreProps =
     }
 val hasReleaseKeystore = keystoreProps.getProperty("storeFile") != null
 
-// Pre-release/CI builds (with a build number) must not fall back to debug signing: better to fail the build than to ship a
-// "release" that a real-signed package can never install over later.
-check(buildNumber == null || hasReleaseKeystore) {
-    "-Pdroidcar.buildNumber was passed but there is no keystore.properties -- pre-release builds must not use debug signing"
-}
+// Sideloaded GitHub/CI builds may omit keystore.properties and fall back to debugConfig signing automatically.
+// Release signing is still used whenever keystore.properties is present.
 
 android {
     namespace = "io.github.ezn24.droidcar"

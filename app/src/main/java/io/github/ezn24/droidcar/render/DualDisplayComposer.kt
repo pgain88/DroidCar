@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the code-smell review, P1).
  */
 // CarPlay keeps its dashboard tight against the dock, the screen edge and between cards (user request 2026-12-10; was 16)
-val CARD_MARGIN_PX: Int get() = (10f * DashMetrics.scale).toInt().coerceAtLeast(4)
+val CARD_MARGIN_PX: Int get() = (10f * DashMetrics.scale * DashMetrics.marginScale).toInt().coerceAtLeast(4)
 
 /**
  * Dashboard layout scale (2026-11-17: all stream-pixel constants used to be hard-coded for 1920x720, so at other resolutions
@@ -42,11 +42,40 @@ object DashMetrics {
     var scale: Float = 1f
         private set
 
+    @Volatile
+    var marginScale: Float = 1f
+        private set
+
+    @Volatile
+    var gapScale: Float = 1f
+        private set
+
+    @Volatile
+    var cornerScale: Float = 1f
+        private set
+
     fun configure(
         streamWidth: Int,
         streamHeight: Int,
     ) {
         scale = (minOf(streamWidth, streamHeight) / BASE_SHORT_SIDE).coerceIn(0.4f, 3f)
+    }
+
+    /** Applies user vertical-screen spacing and corner preferences (100% = default 1.0f). */
+    fun configureVertical(
+        gapPercent: Int,
+        cornerPercent: Int,
+    ) {
+        val gap = (gapPercent / 100f).coerceIn(0.5f, 2.0f)
+        marginScale = gap
+        gapScale = gap
+        cornerScale = (cornerPercent / 100f).coerceIn(0f, 1.8f)
+    }
+
+    fun resetVertical() {
+        marginScale = 1f
+        gapScale = 1f
+        cornerScale = 1f
     }
 }
 
@@ -55,7 +84,7 @@ object DashMetrics {
  * [CARD_MARGIN_PX]: tile content-side edge = handle center - DASH_GAP_PX/2, music-card content-side
  * edge = handle center + DASH_GAP_PX/2 (derived uniformly by VirtualLauncher.dashSplitGeom).
  */
-val DASH_GAP_PX: Float get() = 10f * DashMetrics.scale // was 24, see CARD_MARGIN_PX
+val DASH_GAP_PX: Float get() = 10f * DashMetrics.scale * DashMetrics.gapScale // was 24, see CARD_MARGIN_PX
 
 /**
  * Floating dock (an option since 2026-12-10): a pill like the phone's floating navigation bar, set [CARD_MARGIN_PX] off
@@ -333,7 +362,7 @@ class DualDisplayComposer(
         private const val MAX_REGION_PIXELS = 300_000L
 
         /** Corner radius of the map card and media pane in stream pixels (also the knob focus ring's inner radius). */
-        internal val TILE_CORNER_RADIUS: Float get() = 24f * DashMetrics.scale
+        internal val TILE_CORNER_RADIUS: Float get() = 24f * DashMetrics.scale * DashMetrics.cornerScale
 
         /** Identity texture matrix for the 2D texture program (the Bitmap vertices are already laid out for the target orientation). */
         private val IDENTITY_ST =

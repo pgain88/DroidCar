@@ -524,6 +524,8 @@
     <string name="setup_conn_title">Connection and lock screen</string>
     <string name="setup_auto_connect">Connect automatically in the car</string>
     <string name="setup_auto_connect_desc">Starts when the car\'s Bluetooth connects</string>
+    <string name="auto_launch_app_title">Auto-launch app on car Bluetooth</string>
+    <string name="auto_launch_app_desc">Opens DroidCar automatically when your car\'s Bluetooth connects</string>
     <string name="setup_lock_fake">Fake lock (smoother)</string>
     <string name="setup_lock_fake_desc">The phone stays on under a dark cover when idle; double-tap to wake. The car screen keeps 60 fps; uses more battery.</string>
     <string name="setup_lock_real">Real lock (saves battery)</string>

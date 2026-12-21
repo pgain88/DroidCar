@@ -395,6 +395,7 @@ class AudioSender(
         silenceSince = 0L
         faintSince = 0L
         volumeRecoveryAttempted = false
+        AudioEnhancer.sampleRate = sampleRate
         return try {
             val client = DatagramSocket().also { CarNetwork.bind(it, "audio RTP") }
             client.connect(InetAddress.getByName(host), dataPort)

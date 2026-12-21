@@ -1053,23 +1053,17 @@ class MainActivity : AppCompatActivity() {
 
         setUpUiControls()
 
-        // First run: the setup guide walks through the disclaimer, permissions and the main options (it handles the disclaimer itself)
+        // Auto-accept disclaimer at launch so first-run setup has no blocking notice or warning dialogs.
+        if (!DisclaimerPrefs.hasAcceptedCurrent(this)) {
+            DisclaimerPrefs.accept(this)
+        }
+        // First run: the setup guide walks through permissions and main options.
         if (savedInstanceState == null &&
             !io.github.ezn24.droidcar.setup.SetupPrefs
                 .done(this)
         ) {
             startActivity(Intent(this, io.github.ezn24.droidcar.setup.SetupActivity::class.java))
             return
-        }
-        // Disclaimer: forced dialog when the current version is not yet accepted (not cancelable, needs countdown + scroll to bottom).
-        // A non-null savedState (rotation/recreate) reuses the original deadline instead of restarting the timer.
-        if (savedInstanceState == null &&
-            needsDisclaimerAtLaunch(
-                DisclaimerPrefs.acceptedVersion(this),
-                DisclaimerPrefs.CURRENT_VERSION,
-            )
-        ) {
-            showDisclaimer(requireAcceptance = true)
         }
         maybeAutoCheckUpdate()
         io.github.ezn24.droidcar.aa.cert.CertificateAutoUpdate
@@ -1394,20 +1388,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Check at launch: keep-awake on + no overlay permission -> request it proactively
-        if (ScreenDimmer.enabled) {
-            if (!android.provider.Settings.canDrawOverlays(this)) {
-                promptOverlayPermission(
-                    UiStrings
-                        .text(R.string.screen_041),
-                )
-            } else {
-                // attach only hooks up the touch probe and does not schedule the auto dim timer: auto dim/keep-awake is session-driven
-                // (ScreenDimmer.setSessionActive), otherwise the screen would also go black after 45s while disconnected
-                // (user-observed "dim cover starts after the session ended", 2026-10-19).
-                ScreenDimmer
-                    .attach(this)
-            }
+        // Attach ScreenDimmer silently when overlay permission is already granted; do not pop up a warning dialog on first launch.
+        if (ScreenDimmer.enabled && android.provider.Settings.canDrawOverlays(this)) {
+            ScreenDimmer.attach(this)
         }
 
         TouchRouter.logSink = { line -> log(line) }
@@ -2955,9 +2938,40 @@ class MainActivity : AppCompatActivity() {
         ui.onAaCertificates = { showAaCertificates() }
     }
 
+    /** Re-reads all preference-backed toggles and strips so changes made in SetupActivity appear immediately. */
+    private fun syncControlsFromPrefs() {
+        val preferences = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val alwaysOn = preferences.getBoolean("alwaysOn", true)
+        ScreenDimmer.enabled = alwaysOn
+        switchAlwaysOn.isChecked = alwaysOn
+        if (alwaysOn && android.provider.Settings.canDrawOverlays(this) && !ScreenDimmer.isAttached()) {
+            ScreenDimmer.attach(this)
+        }
+        ui.autoPlay.isChecked = DisplayPrefs.autoPlayOnConnect(this)
+        ui.waitReconnect.isChecked = DisplayPrefs.waitForReconnect(this)
+        ui.assistiveDot.isChecked = AssistiveDot.enabled(this)
+        ui.clusterNavigation.isChecked = NavAccessibilityAccess.enabledByUser(this)
+        ui.carNotifications.isChecked = DisplayPrefs.showCarNotifications(this)
+        val pureBlack =
+            io.github.ezn24.droidcar.ui.PhoneTheme
+                .pureBlack(this)
+        ui.pureBlackToggle.isChecked = pureBlack
+        ui.pureBlack = pureBlack
+        ui.themeMode =
+            io.github.ezn24.droidcar.ui.PhoneTheme
+                .mode(this)
+        ui.connectProtocol =
+            io.github.ezn24.droidcar.launcher.settings.ConnectProtocolPrefs
+                .get(this)
+                .ordinal
+        switchLog.isChecked = preferences.getBoolean("logEnabled", true)
+        buildWallpaperStrips()
+        updateReadyRow()
+    }
+
     override fun onResume() {
         super.onResume()
-        ui.carNotifications.isChecked = DisplayPrefs.showCarNotifications(this)
+        syncControlsFromPrefs()
         uiResumed = true
         if (io.github.ezn24.droidcar.util.SessionHooks.isConnected) {
             io.github.ezn24.droidcar.util.SessionHooks
@@ -2965,18 +2979,6 @@ class MainActivity : AppCompatActivity() {
         }
         ScreenDimmer.addCoverListener(dimmerCoverListener)
         syncPhoneUiActivity()
-        // Not yet accepted after rotation/recreate: resume the dialog from the original deadline (no new 10s wait).
-        // While the setup guide is still pending it owns the disclaimer.
-        if (io.github.ezn24.droidcar.setup.SetupPrefs
-                .done(this) &&
-            needsDisclaimerAtLaunch(
-                DisclaimerPrefs.acceptedVersion(this),
-                DisclaimerPrefs.CURRENT_VERSION,
-            ) &&
-            activeDisclaimer?.isShowing != true
-        ) {
-            showDisclaimer(requireAcceptance = true)
-        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

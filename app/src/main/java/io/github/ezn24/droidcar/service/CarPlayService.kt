@@ -175,6 +175,9 @@ class CarPlayService : Service() {
             fileLog("SVC: received \"car-entry auto start\"; starting session")
             val app = applicationContext
             val carAddress = intent.getStringExtra(EXTRA_CAR_ADDRESS)
+            if (io.github.ezn24.droidcar.bt.AutoConnectPrefs.autoLaunchApp(app)) {
+                io.github.ezn24.droidcar.bt.CarBluetoothReceiver.launchMainActivity(app, carAddress.orEmpty(), null)
+            }
             Bg.run("auto-session-start") {
                 SessionController.ensure(app)
                 // Auto-connect has audio by default: silently acquire the projection token first; on failure fall back to video only

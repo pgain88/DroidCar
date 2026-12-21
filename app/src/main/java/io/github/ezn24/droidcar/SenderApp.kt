@@ -41,6 +41,8 @@ open class SenderApp : Application() {
         io.github.ezn24.droidcar.util.ErrorShield.attach(this)
         io.github.ezn24.droidcar.audio.AudioGain
             .load(this)
+        io.github.ezn24.droidcar.audio.AudioEnhancer
+            .load(this)
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             Log.e(TAG, "Uncaught exception (thread ${thread.name}, caught by ErrorShield)", throwable)
             io.github.ezn24.droidcar.util.ErrorShield.capture(

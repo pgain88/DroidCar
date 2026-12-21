@@ -94,6 +94,9 @@ object AndroidAutoController {
     @Volatile private var certificateAttempt = 0
 
     @Volatile private var video: VideoChannel? = null
+    @Volatile private var clusterVideo: VideoChannel? = null
+    @Volatile private var clusterEncoder: ProjectionEncoder? = null
+    @Volatile private var clusterMirror: ClusterVideoMirror? = null
     private var input: InputChannel? = null
     private val audio = ArrayList<AudioChannel>()
 
@@ -435,6 +438,16 @@ object AndroidAutoController {
                             clusterVideoDetail = detail,
                         )
                     }
+                    val ctx = app
+                    if (clusterVideo == null &&
+                        ctx != null &&
+                        io.github.ezn24.droidcar.util.DevOptionsPrefs.experimentalClusterMirror(ctx)
+                    ) {
+                        val ch = VideoChannel(s, clusterVideoListener)
+                        clusterVideo = ch
+                        channels += ch
+                        log("AA: CLUSTER mirror channel attached (experimental)")
+                    }
                 }
             }
             s.hasMediaSinkService() -> {
@@ -498,19 +511,45 @@ object AndroidAutoController {
 
     private fun recordTelemetry(batch: aap_protobuf.service.sensorsource.message.SensorBatchOuterClass.SensorBatch) {
         val updates = LinkedHashMap<String, String>()
+        var speedKmh: Double? = null
+        var speedMph: Double? = null
+        var cruiseEngaged: Boolean? = null
+        var cruiseSetSpeed: Int? = null
+        var rpm: Int? = null
+        var gear: String? = null
+        var parkingBrake: Boolean? = null
+        var fuelPercent: Int? = null
+        var rangeKm: Int? = null
+        var lowFuel = false
+        var outsideTempC: Double? = null
+        var compassDeg: Double? = null
+        var tiresPsi: List<Double>? = null
+        var openDoors: List<String>? = null
+        var hazardsOn = false
+        var nightMode: Boolean? = null
+
         batch.speedDataList.lastOrNull()?.let {
             val kmh = it.speedE3 / 1000.0
             val mph = kmh * 0.621371
+            speedKmh = kmh
+            speedMph = mph
             updates["Speed"] = "%.1f mph (%.1f km/h)".format(mph, kmh)
-            if (it.hasCruiseEngaged()) updates["Cruise"] = if (it.cruiseEngaged) "On (${it.cruiseSetSpeed})" else "Off"
+            if (it.hasCruiseEngaged()) {
+                cruiseEngaged = it.cruiseEngaged
+                cruiseSetSpeed = it.cruiseSetSpeed
+                updates["Cruise"] = if (it.cruiseEngaged) "On (${it.cruiseSetSpeed})" else "Off"
+            }
         }
         batch.rpmDataList.lastOrNull()?.let {
+            rpm = (it.rpmE3 / 1000.0).toInt()
             updates["RPM"] = "%.0f".format(it.rpmE3 / 1000.0)
         }
         batch.gearDataList.lastOrNull()?.takeIf { it.hasGear() }?.let {
-            updates["Gear"] = it.gear.name.removePrefix("GEAR_")
+            gear = it.gear.name.removePrefix("GEAR_")
+            updates["Gear"] = gear!!
         }
         batch.parkingBrakeDataList.lastOrNull()?.takeIf { it.hasParkingBrake() }?.let {
+            parkingBrake = it.parkingBrake
             updates["Parking Brake"] = if (it.parkingBrake) "Engaged" else "Released"
         }
         batch.drivingStatusDataList.lastOrNull()?.takeIf { it.hasStatus() }?.let {
@@ -518,9 +557,18 @@ object AndroidAutoController {
         }
         batch.fuelDataList.lastOrNull()?.let {
             val parts = mutableListOf<String>()
-            if (it.hasFuelLevel()) parts += "${it.fuelLevel}%"
-            if (it.hasRange()) parts += "range ${it.range} km"
-            if (it.hasLowFuelWarning() && it.lowFuelWarning) parts += "LOW"
+            if (it.hasFuelLevel()) {
+                fuelPercent = it.fuelLevel
+                parts += "${it.fuelLevel}%"
+            }
+            if (it.hasRange()) {
+                rangeKm = it.range
+                parts += "range ${it.range} km"
+            }
+            if (it.hasLowFuelWarning() && it.lowFuelWarning) {
+                lowFuel = true
+                parts += "LOW"
+            }
             if (parts.isNotEmpty()) updates["Fuel"] = parts.joinToString(" • ")
         }
         batch.odometerDataList.lastOrNull()?.let {
@@ -530,6 +578,7 @@ object AndroidAutoController {
             if (it.hasTemperatureE3()) {
                 val c = it.temperatureE3 / 1000.0
                 val f = c * 9.0 / 5.0 + 32.0
+                outsideTempC = c
                 updates["Outside Temp"] = "%.1f°F (%.1f°C)".format(f, c)
             }
         }
@@ -543,25 +592,52 @@ object AndroidAutoController {
             if (it.hasHoodOpen() && it.hoodOpen) open += "Hood"
             if (it.hasTrunkOpen() && it.trunkOpen) open += "Tailgate"
             it.doorOpenList.forEachIndexed { i, isOpen -> if (isOpen) open += "Door${i + 1}" }
+            openDoors = open
             updates["Doors"] = if (open.isEmpty()) "All closed" else "Open: ${open.joinToString()}"
         }
         batch.lightDataList.lastOrNull()?.let {
             val parts = mutableListOf<String>()
             if (it.hasHeadLightState()) parts += it.headLightState.name
-            if (it.hasHazardLightsOn() && it.hazardLightsOn) parts += "HAZARDS"
+            if (it.hasHazardLightsOn() && it.hazardLightsOn) {
+                hazardsOn = true
+                parts += "HAZARDS"
+            }
             if (parts.isNotEmpty()) updates["Lights"] = parts.joinToString(" • ")
         }
         batch.tirePressureDataList.lastOrNull()?.takeIf { it.tirePressuresE2Count > 0 }?.let {
+            tiresPsi = it.tirePressuresE2List.map { e2 -> (e2 / 100.0) * 0.145038 }
             updates["Tires (e2)"] = it.tirePressuresE2List.joinToString(" / ")
         }
         batch.compassDataList.lastOrNull()?.takeIf { it.hasBearingE6() }?.let {
-            updates["Compass"] = "%.1f°".format(it.bearingE6 / 1_000_000.0)
+            compassDeg = it.bearingE6 / 1_000_000.0
+            updates["Compass"] = "%.1f°".format(compassDeg)
         }
         batch.nightModeDataList.lastOrNull()?.takeIf { it.hasNightMode() }?.let {
+            nightMode = it.nightMode
             updates["Headlight Night Mode"] = if (it.nightMode) "Night" else "Day"
         }
         if (updates.isNotEmpty()) {
-            ClusterProbe.update { it.copy(telemetry = it.telemetry + updates) }
+            ClusterProbe.update { prev ->
+                prev.copy(
+                    telemetry = prev.telemetry + updates,
+                    speedKmh = speedKmh ?: prev.speedKmh,
+                    speedMph = speedMph ?: prev.speedMph,
+                    cruiseEngaged = cruiseEngaged ?: prev.cruiseEngaged,
+                    cruiseSetSpeed = cruiseSetSpeed ?: prev.cruiseSetSpeed,
+                    rpm = rpm ?: prev.rpm,
+                    gear = gear ?: prev.gear,
+                    parkingBrakeEngaged = parkingBrake ?: prev.parkingBrakeEngaged,
+                    fuelPercent = fuelPercent ?: prev.fuelPercent,
+                    rangeKm = rangeKm ?: prev.rangeKm,
+                    lowFuel = lowFuel || (fuelPercent != null && prev.lowFuel && fuelPercent!! <= 15),
+                    outsideTempC = outsideTempC ?: prev.outsideTempC,
+                    compassDeg = compassDeg ?: prev.compassDeg,
+                    tirePressuresPsi = tiresPsi ?: prev.tirePressuresPsi,
+                    openDoors = openDoors ?: prev.openDoors,
+                    hazardsOn = hazardsOn,
+                    nightMode = nightMode ?: prev.nightMode,
+                )
+            }
         }
     }
 
@@ -717,6 +793,67 @@ object AndroidAutoController {
                 encoder?.requestKeyFrame()
             }
         }
+
+    private val clusterVideoListener =
+        object : VideoChannel.Listener {
+            override fun chooseConfiguration(
+                configs: List<VideoConfiguration>,
+                preferred: List<Int>,
+            ): Int = preferred.firstOrNull { it in configs.indices } ?: 0
+
+            override fun onVideoStart(
+                index: Int,
+                config: VideoConfiguration,
+            ) {
+                Bg.run("aa-cluster-video") { startClusterMirror(config) }
+            }
+
+            override fun onVideoFocus(projected: Boolean) {
+                if (projected) clusterEncoder?.requestKeyFrame()
+            }
+
+            override fun onKeyFrameNeeded() {
+                clusterEncoder?.requestKeyFrame()
+            }
+        }
+
+    private fun startClusterMirror(config: VideoConfiguration) {
+        val ctx = app ?: return
+        val ch = clusterVideo ?: return
+        stopClusterMirror()
+        val (w, h) = resolution(config.codecResolution)
+        val fps = 15
+        val bitrate = (w.toLong() * h * fps / 12).toInt().coerceIn(500_000, 3_000_000)
+        val enc =
+            ProjectionEncoder(
+                w,
+                h,
+                fps,
+                bitrate,
+                log,
+                frameHeadroom = HEADROOM,
+                pendingVideo = { ch.pendingFrames },
+                onConfig = { cfg -> ch.sendCodecConfig(cfg, 0, cfg.size) },
+                onFrame = { frame, key, pts ->
+                    ch.sendFrame(frame, HEADROOM, frame.size - HEADROOM, pts, key) { }
+                },
+            )
+        val surface = enc.start() ?: return log("AA: cluster mirror encoder failed")
+        clusterEncoder = enc
+        val useMetric = io.github.ezn24.droidcar.util.DevOptionsPrefs.telemetryMetric(ctx)
+        val mirror = ClusterVideoMirror(w, h, useMetric, log, fps)
+        clusterMirror = mirror
+        mirror.start(surface) { count ->
+            if (count == 1L) log("AA: CLUSTER mirror streaming ${w}x$h@$fps")
+        }
+    }
+
+    private fun stopClusterMirror() {
+        clusterMirror?.stop()
+        clusterMirror = null
+        clusterEncoder?.stop()
+        clusterEncoder = null
+    }
 
     // ---- projection ----
 
@@ -1179,8 +1316,10 @@ object AndroidAutoController {
         source = null
         encoder?.stop()
         encoder = null
+        stopClusterMirror()
         if (session == null) {
             video = null
+            clusterVideo = null
             input = null
             media = null
             guidance = null

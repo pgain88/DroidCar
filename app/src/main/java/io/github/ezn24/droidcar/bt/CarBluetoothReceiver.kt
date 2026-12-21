@@ -83,8 +83,6 @@ class CarBluetoothReceiver : BroadcastReceiver() {
             io.github.ezn24.droidcar.aa.AndroidAutoController
                 .nudge()
         }
-        // "Auto-connect when getting in the car" switch (Settings -> Display, default on)
-        if (!AutoConnectPrefs.enabled(app)) return
         // These accesses need BLUETOOTH_CONNECT; give up when not granted (cannot tell whether it is the target head unit)
         if (!hasBtConnect) return
         val address = runCatching { device.address }.getOrNull() ?: return
@@ -97,6 +95,10 @@ class CarBluetoothReceiver : BroadcastReceiver() {
         }
 
         if (action == BluetoothDevice.ACTION_ACL_CONNECTED) {
+            if (AutoConnectPrefs.autoLaunchApp(app)) {
+                launchMainActivity(app, address, name)
+            }
+            if (!AutoConnectPrefs.enabled(app)) return
             DebugFileLog.append(app, "AUTO: car Bluetooth connected ${name ?: "?"} ($address), auto-starting session")
             runCatching {
                 context.startForegroundService(
@@ -112,6 +114,7 @@ class CarBluetoothReceiver : BroadcastReceiver() {
                 )
             }
         } else {
+            if (!AutoConnectPrefs.enabled(app)) return
             DebugFileLog.append(app, "AUTO: car Bluetooth disconnected ${name ?: "?"} ($address), notifying session service")
             // While a session runs the service is the foreground process so startService is allowed; if not running there was no
             // session anyway
@@ -138,8 +141,72 @@ class CarBluetoothReceiver : BroadcastReceiver() {
         return CAR_KEYWORDS.any { label.contains(it, ignoreCase = true) }
     }
 
-    private companion object {
+    companion object {
+        private const val LAUNCH_COOLDOWN_MS = 10_000L
+
+        @Volatile
+        private var lastLaunchAt = 0L
+
         /** Fallback when no target head unit is selected: common head unit Bluetooth name keywords (real cars + test bench). */
-        val CAR_KEYWORDS = listOf("BMW", "MINI", "AUDI", "PORSCHE", "MERCEDES", "BENZ", "VOLVO", "CARPLAY")
+        val CAR_KEYWORDS =
+            listOf(
+                "UCONNECT",
+                "RAM",
+                "DODGE",
+                "CHRYSLER",
+                "JEEP",
+                "BMW",
+                "MINI",
+                "AUDI",
+                "PORSCHE",
+                "MERCEDES",
+                "BENZ",
+                "VOLVO",
+                "FORD",
+                "SYNC",
+                "CHEVY",
+                "CHEVROLET",
+                "TOYOTA",
+                "HONDA",
+                "NISSAN",
+                "HYUNDAI",
+                "KIA",
+                "MAZDA",
+                "SUBARU",
+                "VOLKSWAGEN",
+                "CARPLAY",
+                "ANDROID AUTO",
+                "CARLINK",
+                "MULTIMEDIA",
+            )
+
+        internal fun launchMainActivity(
+            context: Context,
+            address: String,
+            name: String?,
+        ) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastLaunchAt < LAUNCH_COOLDOWN_MS) return
+            lastLaunchAt = now
+            val intent =
+                Intent(context, io.github.ezn24.droidcar.MainActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+                    )
+                    putExtra(CarPlayService.EXTRA_CAR_ADDRESS, address)
+                }
+            runCatching {
+                context.startActivity(intent)
+                DebugFileLog.append(context, "AUTO: launched DroidCar UI for ${name ?: "?"} ($address)")
+            }.onFailure { error ->
+                DebugFileLog.append(
+                    context,
+                    "AUTO: auto-launch blocked (${error.javaClass.simpleName}: ${error.message}); " +
+                        "grant \"Display over other apps\" to allow launching from background",
+                )
+            }
+        }
     }
 }

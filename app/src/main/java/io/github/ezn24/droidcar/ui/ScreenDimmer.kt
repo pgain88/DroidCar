@@ -43,30 +43,69 @@ object ScreenDimmer {
      */
     private const val SESSION_MIN_REFRESH_HZ = 60f
 
+    /**
+     * Lowest positive window brightness so OLED pixels stay black while the display controller stays strictly ON
+     * (BRIGHTNESS_OVERRIDE_OFF = 0f triggers AOD/doze 10-30 Hz capping on Samsung/Honor/Pixel/OnePlus LTPO panels).
+     */
+    private const val DIM_MIN_BRIGHTNESS = 0.005f
+
     /** WindowManager.LayoutParams.preferredMinDisplayRefreshRate (@hide, API 30+): read reflectively, null when missing. */
     private val minRefreshField =
         runCatching {
             WindowManager.LayoutParams::class.java.getField("preferredMinDisplayRefreshRate")
         }.getOrNull()
 
+    /** Picks the lowest supported display mode matching the active resolution with refresh rate >= 60 Hz. */
+    private fun find60HzModeId(view: View?): Int {
+        val display = view?.display ?: windowManager?.defaultDisplay ?: return 0
+        val current = display.mode ?: return 0
+        return display.supportedModes
+            .filter {
+                it.physicalWidth == current.physicalWidth &&
+                    it.physicalHeight == current.physicalHeight &&
+                    it.refreshRate >= SESSION_MIN_REFRESH_HZ - 0.5f
+            }.minByOrNull { it.refreshRate }
+            ?.modeId ?: 0
+    }
+
+    private fun applyKeepAwakeFlag(
+        params: WindowManager.LayoutParams,
+        keepAwake: Boolean,
+    ) {
+        params.flags =
+            if (keepAwake) {
+                params.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            } else {
+                params.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+            }
+    }
+
     private fun applyRefreshFloor(
         params: WindowManager.LayoutParams,
         active: Boolean,
         cover: Boolean,
+        view: View? = null,
     ) {
         val field = minRefreshField
         val applied = field != null && runCatching { field.setFloat(params, if (active) SESSION_MIN_REFRESH_HZ else 0f) }.isSuccess
-        // On Samsung the hidden minimum is unavailable. A fixed vote on the 1px probe
-        // also limits foreground apps on a 120 Hz phone. Only the idle cover needs that fallback.
+        // On Samsung and some OEM ROMs the hidden minimum is unavailable. A fixed vote on the 1px probe
+        // also limits foreground apps on a 120 Hz phone; on the black cover we pin both modeId and 60 Hz so it stays at 60fps.
         params.preferredRefreshRate = fallbackRefreshRate(active, cover, applied)
+        if (cover && active) {
+            val modeId = find60HzModeId(view)
+            if (modeId != 0) params.preferredDisplayModeId = modeId
+        } else if (cover) {
+            params.preferredDisplayModeId = 0
+        }
+        applyKeepAwakeFlag(params, enabled && active)
     }
 
-    /** Re-applies the refresh floor to both session windows (session start / end). */
+    /** Re-applies the refresh floor and keep-screen-on flag to both session windows (session start / end). */
     private fun updateRefreshFloor() {
         val wm = windowManager ?: return
         for (view in listOfNotNull(dimView, watchView)) {
             val params = view.layoutParams as? WindowManager.LayoutParams ?: continue
-            applyRefreshFloor(params, sessionActive, cover = view === dimView)
+            applyRefreshFloor(params, sessionActive, cover = view === dimView, view = view)
             runCatching { wm.updateViewLayout(view, params) }
         }
     }
@@ -169,8 +208,11 @@ object ScreenDimmer {
         if (active) {
             if (!enabled) return
             syncScreenTimeout(ctx)
-            h?.post { schedule() }
-            Log.i("CarPlaySender", "DIMMER: session started -- always-on/auto dim in effect (dims after ${IDLE_TIMEOUT_MS / 1000}s idle)")
+            h?.post {
+                updateRefreshFloor()
+                schedule()
+            }
+            Log.i("CarPlaySender", "DIMMER: session started -- always-on/auto dim in effect at 60fps floor (dims after ${IDLE_TIMEOUT_MS / 1000}s idle)")
         } else {
             h?.removeCallbacks(showRunnable)
             manualDimActive = false
@@ -359,12 +401,19 @@ object ScreenDimmer {
                     PixelFormat.OPAQUE,
                 ).apply {
                     applyRefreshFloor(this, sessionActive, cover = true)
-                    screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF
+                    // Use minimum positive brightness so the panel stays active at >= 60 Hz instead of dropping into doze/30 Hz.
+                    screenBrightness = DIM_MIN_BRIGHTNESS
                 }
         runCatching { wm.addView(view, params) }
             .onSuccess {
                 dimView = view
                 dimShown = true
+                // Apply preferred 60Hz+ display mode once attached to the display.
+                view.post {
+                    val lp = view.layoutParams as? WindowManager.LayoutParams ?: return@post
+                    applyRefreshFloor(lp, sessionActive || force, cover = true, view = view)
+                    runCatching { wm.updateViewLayout(view, lp) }
+                }
                 if (force && !sessionActive) {
                     manualDimActive = true
                     syncScreenTimeout(ctx)
@@ -373,11 +422,19 @@ object ScreenDimmer {
                 startWakeKeys()
                 startProximity(ctx)
                 lockSystemGestures(true)
-                // Cutting panel power (SurfaceControl POWER_MODE_OFF) only with "real screen-off" on. It used to happen on
-                // every dim, against that setting's default-off: on the S24 the touch went dark with the panel, the cover
-                // could not be tapped away, and the power key then really slept the phone.
-                val cutPanel = DisplayPrefs.screenOffOnConnect(ctx)
-                log("cover shown (${if (force) "manual" else "idle"}, panel ${if (cutPanel) "to be cut" else "kept on"})")
+                // Cutting hardware panel power stops/throttles vsync below 60 fps on most devices.
+                // Keep the OLED panel black & energized at DIM_MIN_BRIGHTNESS whenever 60 fps is selected.
+                val wants60Fps = DisplayPrefs.fps(ctx) >= 60
+                val cutPanel = DisplayPrefs.screenOffOnConnect(ctx) && !wants60Fps
+                log(
+                    "cover shown (${if (force) "manual" else "idle"}, panel ${
+                        when {
+                            cutPanel -> "to be cut"
+                            wants60Fps -> "kept awake (60fps black OLED)"
+                            else -> "kept on"
+                        }
+                    })",
+                )
                 if (cutPanel) setPanelPower(false)
             }.onFailure { Log.w(TAG, "Failed to add dim overlay: ${it.message}") }
     }

@@ -37,6 +37,10 @@ object DevOptionsPrefs {
     private const val KEY_FPS_CAP = "dev_fps_cap"
     private const val KEY_LAST_AUDIO_VERDICT = "dev_last_audio_verdict"
     private const val KEY_AUDIO_HISTORY = "dev_audio_history"
+    private const val KEY_EXP_CLUSTER_MIRROR = "exp_cluster_mirror"
+    private const val KEY_EXP_PARKED_PIP = "exp_parked_pip"
+    private const val KEY_EXP_PARKED_PIP_APP = "exp_parked_pip_app"
+    private const val KEY_TELEMETRY_METRIC = "telemetry_metric_units"
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -151,4 +155,41 @@ object DevOptionsPrefs {
     fun clearAudioHistory(context: Context) {
         prefs(context).edit().remove(KEY_AUDIO_HISTORY).remove(KEY_LAST_AUDIO_VERDICT).apply()
     }
+
+    /** Experimental live secondary video stream to head-unit cluster displays (displayType != 0). */
+    fun experimentalClusterMirror(context: Context): Boolean = prefs(context).getBoolean(KEY_EXP_CLUSTER_MIRROR, false)
+
+    fun setExperimentalClusterMirror(
+        context: Context,
+        enabled: Boolean,
+    ) = prefs(context).edit().putBoolean(KEY_EXP_CLUSTER_MIRROR, enabled).apply()
+
+    /** Experimental parked-only entertainment PiP gated strictly on genuine vehicle PARK/parking-brake sensors. */
+    fun experimentalParkedPip(context: Context): Boolean = prefs(context).getBoolean(KEY_EXP_PARKED_PIP, false)
+
+    fun setExperimentalParkedPip(
+        context: Context,
+        enabled: Boolean,
+    ) = prefs(context).edit().putBoolean(KEY_EXP_PARKED_PIP, enabled).apply()
+
+    /** Selected app package name for parked-only entertainment PiP. */
+    fun experimentalParkedPipApp(context: Context): String? =
+        prefs(context).getString(KEY_EXP_PARKED_PIP_APP, null)?.takeIf { it.isNotBlank() }
+
+    fun setExperimentalParkedPipApp(
+        context: Context,
+        packageName: String?,
+    ) {
+        val edit = prefs(context).edit()
+        if (packageName.isNullOrBlank()) edit.remove(KEY_EXP_PARKED_PIP_APP) else edit.putString(KEY_EXP_PARKED_PIP_APP, packageName)
+        edit.apply()
+    }
+
+    /** False = imperial (MPH / °F / mi / PSI), true = metric (km/h / °C / km). */
+    fun telemetryMetric(context: Context): Boolean = prefs(context).getBoolean(KEY_TELEMETRY_METRIC, false)
+
+    fun setTelemetryMetric(
+        context: Context,
+        metric: Boolean,
+    ) = prefs(context).edit().putBoolean(KEY_TELEMETRY_METRIC, metric).apply()
 }

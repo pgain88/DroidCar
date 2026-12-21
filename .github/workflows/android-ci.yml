@@ -25,36 +25,38 @@ on:
 permissions:
   contents: write
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build release APK
+    name: Build APK
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
       version: ${{ steps.version.outputs.name }}
       apk: ${{ steps.package.outputs.name }}
       sha: ${{ steps.package.outputs.sha }}
-      cert: ${{ steps.package.outputs.cert }}
       size: ${{ steps.package.outputs.size }}
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           persist-credentials: false
           fetch-depth: 0
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Configure Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Unit tests
         run: bash ./gradlew :app:testDebugUnitTest --stacktrace
@@ -78,80 +80,43 @@ jobs:
           echo "name=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Version for this run: $VERSION (build number: ${BUILD_NUMBER})"
 
-      - name: Build signed APK
+      - name: Build APK for GitHub sideloading
         env:
           BUILD_NUMBER: ${{ steps.version.outputs.build }}
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          umask 077
-          signing_dir=$(mktemp -d "$RUNNER_TEMP/droidcar-signing.XXXXXX")
-          trap 'rm -f -- keystore.properties "$signing_dir/release.jks"; rmdir -- "$signing_dir" 2>/dev/null || true' EXIT
-
-          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
-            echo "Configuring release signing from repository secrets..."
-            echo "$KEYSTORE_BASE64" | base64 -d > "$signing_dir/release.jks"
-            printf "storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n" \
-              "$signing_dir/release.jks" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
-          else
-            echo "Repository signing secrets not configured; generating a release signing keystore on runner..."
-            KEYSTORE_FILE="$signing_dir/release.jks"
-            STORE_PASS="droidcar_release_pass"
-            KEY_PASS="droidcar_release_pass"
-            KEY_ALIAS="droidcar"
-            keytool -genkeypair -v \
-              -keystore "$KEYSTORE_FILE" \
-              -alias "$KEY_ALIAS" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storepass "$STORE_PASS" \
-              -keypass "$KEY_PASS" \
-              -dname "CN=DroidCar Release, OU=DroidCar, O=DroidCar, L=Automotive, ST=Automotive, C=US"
-
-            printf "storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n" \
-              "$KEYSTORE_FILE" "$STORE_PASS" "$KEY_ALIAS" "$KEY_PASS" > keystore.properties
+          # Android requires every APK to carry a certificate to install via sideloading.
+          # Use the repo's shared debug.keystore.base64 (no signing secrets needed) so consecutive
+          # GitHub builds can install directly over each other without uninstalling.
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+              echo "Decoded shared debug.keystore for sideloading."
+            else
+              keytool -genkeypair -noprompt \
+                -keystore debug.keystore \
+                -alias androiddebugkey \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -storepass android \
+                -keypass android \
+                -dname "CN=Android Debug,O=Android,C=US"
+              echo "Generated temporary debug.keystore for sideloading."
+            fi
           fi
-
-          unset KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD
           bash ./gradlew :app:assembleRelease "-Pdroidcar.buildNumber=$BUILD_NUMBER" --stacktrace
 
-      - name: Verify signature and package
+      - name: Package APK
         id: package
         env:
           VERSION: ${{ steps.version.outputs.name }}
-          EXPECTED_CERT: ${{ secrets.EXPECTED_CERT_SHA256 }}
         run: |
           set -euo pipefail
           APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n1)
           if [ -z "$APK" ] || [ ! -f "$APK" ]; then
-            echo "::error::Release APK not found in app/build/outputs/apk/release/"
+            echo "::error::APK not found in app/build/outputs/apk/release/"
             exit 1
-          fi
-
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          APKSIGNER=$(ls "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)
-          CERT=""
-          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "$APK" | tee certs.txt || true
-            CERT=$(grep -i "certificate SHA-256 digest" certs.txt 2>/dev/null | head -n1 | sed 's/.*digest: //' || true)
-          fi
-
-          if [ -z "$CERT" ]; then
-            CERT="Signed (Release Keystore)"
-          fi
-
-          if [ -n "${EXPECTED_CERT:-}" ] && [ "$CERT" != "Signed (Release Keystore)" ]; then
-            EXPECTED=$(printf '%s' "$EXPECTED_CERT" | tr -d ': ' | tr 'A-F' 'a-f')
-            ACTUAL=$(printf '%s' "$CERT" | tr -d ': ' | tr 'A-F' 'a-f')
-            if [ "$EXPECTED" != "$ACTUAL" ]; then
-              echo "::error::signing certificate does not match EXPECTED_CERT_SHA256: expected $EXPECTED, actual $ACTUAL"
-              exit 1
-            fi
-            echo "signing certificate matches EXPECTED_CERT_SHA256"
           fi
 
           NAME="DroidCar-v${VERSION}.apk"
@@ -161,7 +126,6 @@ jobs:
           {
             echo "name=$NAME"
             echo "sha=$SHA"
-            echo "cert=$CERT"
             echo "size=$SIZE"
           } >> "$GITHUB_OUTPUT"
           echo "Generated $NAME ($SIZE, SHA-256: $SHA)"
@@ -180,21 +144,19 @@ jobs:
           VERSION: ${{ steps.version.outputs.name }}
           NAME: ${{ steps.package.outputs.name }}
           SHA: ${{ steps.package.outputs.sha }}
-          CERT: ${{ steps.package.outputs.cert }}
           SIZE: ${{ steps.package.outputs.size }}
         run: |
           set -euo pipefail
           {
-            echo "### DroidCar ${VERSION} (Release build)"
+            echo "### DroidCar ${VERSION} (GitHub Sideload Build)"
             echo
             echo "| Item | Value |"
             echo "|---|---|"
             echo "| APK | ${NAME} |"
             echo "| APK size | ${SIZE} |"
             echo "| SHA-256 | ${SHA} |"
-            echo "| Signing certificate SHA-256 | ${CERT} |"
             echo
-            echo "Install: \`adb install -r ${NAME}\`"
+            echo "Install directly on device or via \`adb install -r ${NAME}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload test reports on failure
@@ -209,19 +171,19 @@ jobs:
           retention-days: 7
 
   release:
-    name: Publish signed APK
+    name: Publish APK
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Download the verified APK
+      - name: Download APK
         uses: actions/download-artifact@v4
         with:
           name: ${{ needs.build.outputs.apk }}
@@ -233,7 +195,6 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
           APK: ${{ needs.build.outputs.apk }}
           APK_SHA256: ${{ needs.build.outputs.sha }}
-          CERT_SHA256: ${{ needs.build.outputs.cert }}
           APK_SIZE: ${{ needs.build.outputs.size }}
         run: |
           set -euo pipefail
@@ -253,20 +214,16 @@ jobs:
               fi
               echo
             else
-              echo "- Release build for DroidCar ${VERSION}"
+              echo "- Build for DroidCar ${VERSION}"
               echo
             fi
-            echo "## Download and verify"
+            echo "## Download for sideloading"
             echo
-            echo "Release-signed APK: \`${APK}\` (${APK_SIZE})"
+            echo "APK: \`${APK}\` (${APK_SIZE})"
             echo
             echo "- APK SHA-256: \`${APK_SHA256}\`"
-            echo "- Signing certificate SHA-256: \`${CERT_SHA256}\`"
             echo
-            echo "### Install"
-            echo "\`\`\`bash"
-            echo "adb install -r ${APK}"
-            echo "\`\`\`"
+            echo "No custom signing key is required; download and sideload directly from GitHub."
           } > "$NOTES"
 
           cat "$NOTES"

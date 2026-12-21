@@ -524,6 +524,8 @@
     <string name="setup_conn_title">連線與鎖屏</string>
     <string name="setup_auto_connect">上車自動連線</string>
     <string name="setup_auto_connect_desc">車機藍牙連上時自動開始</string>
+    <string name="auto_launch_app_title">連接車機藍牙時自動開啟應用</string>
+    <string name="auto_launch_app_desc">車機藍牙連上時自動啟動 DroidCar 介面</string>
     <string name="setup_lock_fake">假鎖屏（較流暢）</string>
     <string name="setup_lock_fake_desc">手機保持亮屏，閒置時蓋上暗幕，點兩下喚醒。車機畫面維持 60 幀，較耗電。</string>
     <string name="setup_lock_real">真鎖屏（省電）</string>

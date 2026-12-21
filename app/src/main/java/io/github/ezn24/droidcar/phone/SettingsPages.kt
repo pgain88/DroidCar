@@ -120,6 +120,8 @@ fun SettingsSubpage(
         KNOWN_CARS_ROUTE -> KnownCarsPage(onBack)
         VEHICLE_BUTTONS_ROUTE -> VehicleButtonsPage(onBack)
         DEVELOPER_ROUTE -> DeveloperPage(model, onBack)
+        VERTICAL_LAYOUT_ROUTE -> VerticalLayoutEditorPage(model, onBack)
+        AUDIO_SUITE_ROUTE -> AudioSuitePage(model, onBack)
         PICTURE_ROUTE -> SubpageScaffold(stringResource(R.string.sp_sec_video), onBack) { item { PictureSettings(model) } }
         DASHBOARD_ROUTE -> SubpageScaffold(stringResource(R.string.sp_sec_dashboard), onBack) { item { DashboardSettings(model) } }
         APP_LAYOUT_ROUTE -> SubpageScaffold(stringResource(R.string.page_app_layout), onBack) { item { AppLayoutSettings() } }
@@ -1209,6 +1211,15 @@ internal fun DashboardSettings(model: PhoneUiModel) {
                         VirtualLauncher.setDashboardPanesSwapped(context, it)
                     }, shape = s, icon = R.drawable.ic_swap, subtitle = stringResource(R.string.dashboard_layout_note))
                 },
+                { s ->
+                    SettingsItem(
+                        title = "Vertical Screen Layout Editor",
+                        subtitle = "1, 2, or 3 panels, drag split ratio, dock style, card spacing & safe margins",
+                        icon = R.drawable.ic_menu_display,
+                        shape = s,
+                        onClick = { model.route = VERTICAL_LAYOUT_ROUTE },
+                    )
+                },
             ),
         )
     }
@@ -1360,6 +1371,7 @@ internal fun AppLayoutSettings() {
 internal fun ConnectionSettings(model: PhoneUiModel) {
     val context = LocalContext.current
     var autoConnect by remember { mutableStateOf(AutoConnectPrefs.enabled(context)) }
+    var autoLaunch by remember { mutableStateOf(AutoConnectPrefs.autoLaunchApp(context)) }
     var mute by remember { mutableStateOf(DisplayPrefs.mutePhoneAudio(context)) }
     SettingsGroup(
         listOf(
@@ -1371,12 +1383,27 @@ internal fun ConnectionSettings(model: PhoneUiModel) {
                 }, shape = s, icon = R.drawable.ic_bluetooth, subtitle = stringResource(R.string.ui_089))
             },
             { s ->
+                SettingsSwitchItem(stringResource(R.string.auto_launch_app_title), autoLaunch, {
+                    autoLaunch = it
+                    AutoConnectPrefs.setAutoLaunchApp(context, it)
+                }, shape = s, icon = R.drawable.ic_car, subtitle = stringResource(R.string.auto_launch_app_desc))
+            },
+            { s ->
                 SettingsSwitchItem(stringResource(R.string.mute_phone_audio), mute, {
                     mute = it
                     DisplayPrefs.setMutePhoneAudio(context, it)
                 }, shape = s, icon = R.drawable.ic_volume_off_small, subtitle = stringResource(R.string.mute_phone_audio_note))
             },
             { s -> MusicControlRow(s) },
+            { s ->
+                SettingsItem(
+                    title = "Audio Enhancement Suite",
+                    subtitle = "10-band EQ, bass boost, preamp gain, vocal boost & surround tuning",
+                    icon = R.drawable.ic_music,
+                    shape = s,
+                    onClick = { model.route = AUDIO_SUITE_ROUTE },
+                )
+            },
         ),
     )
 }

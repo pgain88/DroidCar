@@ -25,6 +25,7 @@ class SystemAudioTap(
     fun start(): Boolean {
         if (running) return true
         val input = AudioCaptureRecovery.start(sampleRate, channels, log) ?: return false
+        AudioEnhancer.sampleRate = sampleRate
         capture = input
         running = true
         AssistantAudio.attach(this, sampleRate, log)
