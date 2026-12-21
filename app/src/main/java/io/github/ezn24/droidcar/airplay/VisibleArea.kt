@@ -56,28 +56,6 @@ object VisibleArea {
         return if (usable(rect, width, height)) rect else Rect(0, 0, width, height)
     }
 
-    /** Some GM displays permit decorative content outside the safe area, including the curved CT5. */
-    internal fun advisory(
-        info: Map<*, *>?,
-        display: Map<*, *>?,
-        width: Int,
-        height: Int,
-    ): Rect? {
-        if (io.github.ezn24.droidcar.HeadUnitProfile
-                .identify(info?.get("manufacturer"), info?.get("model")) !=
-            io.github.ezn24.droidcar.HeadUnitProfile.CADILLAC_A2LL
-        ) {
-            return null
-        }
-        if (width != 1896 || height != 554 || number(display ?: return null, "type") != 110) return null
-        val area = maps(display["viewAreas"]).singleOrNull() ?: return null
-        if (rectOf(area) != Rect(0, 0, width, height)) return null
-        val safe = area["safeArea"] as? Map<*, *> ?: return null
-        if (safe["drawUIOutsideSafeArea"] != true) return null
-        val r = rectOf(safe) ?: return null
-        return r.takeIf { it == Rect(178, 74, 1344, 474) }
-    }
-
     /** [reported] with the manual [insets] applied, in the pixels of a [streamW] x [streamH] stream, all even. */
     fun inStream(
         reported: Rect,

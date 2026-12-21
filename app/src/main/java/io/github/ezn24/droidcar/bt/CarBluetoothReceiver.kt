@@ -1,11 +1,14 @@
 package io.github.ezn24.droidcar.bt
 
-import android.annotation.SuppressLint
+import android.Manifest
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import io.github.ezn24.droidcar.service.CarPlayService
 import io.github.ezn24.droidcar.util.DebugFileLog
 
@@ -30,7 +33,6 @@ import io.github.ezn24.droidcar.util.DebugFileLog
  * the system does not allow acquiring it silently without one (appops PROJECT_MEDIA is only one gate and yields no token).
  */
 class CarBluetoothReceiver : BroadcastReceiver() {
-    @SuppressLint("MissingPermission")
     override fun onReceive(
         context: Context,
         intent: Intent,
@@ -43,7 +45,10 @@ class CarBluetoothReceiver : BroadcastReceiver() {
         }
         val device = deviceOf(intent) ?: return
         val app = context.applicationContext
-        val linkAddress = runCatching { device.address }.getOrNull()
+        val hasBtConnect =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                ContextCompat.checkSelfPermission(app, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        val linkAddress = if (hasBtConnect) runCatching { device.address }.getOrNull() else null
         val lowEnergy =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 intent.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT, BluetoothDevice.TRANSPORT_BREDR) == BluetoothDevice.TRANSPORT_LE
@@ -52,7 +57,7 @@ class CarBluetoothReceiver : BroadcastReceiver() {
             val orders = LinkOrders.of(app)
             if (action == BluetoothDevice.ACTION_ACL_CONNECTED) {
                 orders.linkUp(linkAddress)
-                val kind = runCatching { device.bluetoothClass }.getOrNull()
+                val kind = if (hasBtConnect) runCatching { device.bluetoothClass }.getOrNull() else null
                 if (!AutoCandidates.isPersonal(kind?.majorDeviceClass, kind?.deviceClass)) {
                     io.github.ezn24.droidcar.bt.capture.BluetoothCapture
                         .onCarLinked(app, linkAddress)
@@ -81,6 +86,7 @@ class CarBluetoothReceiver : BroadcastReceiver() {
         // "Auto-connect when getting in the car" switch (Settings -> Display, default on)
         if (!AutoConnectPrefs.enabled(app)) return
         // These accesses need BLUETOOTH_CONNECT; give up when not granted (cannot tell whether it is the target head unit)
+        if (!hasBtConnect) return
         val address = runCatching { device.address }.getOrNull() ?: return
         val name = runCatching { device.name }.getOrNull()
 
@@ -119,12 +125,7 @@ class CarBluetoothReceiver : BroadcastReceiver() {
     }
 
     private fun deviceOf(intent: Intent): BluetoothDevice? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
-        }
+        IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
 
     private fun isCarDevice(
         context: Context,

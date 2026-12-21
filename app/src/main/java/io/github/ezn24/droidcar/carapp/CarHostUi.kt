@@ -113,65 +113,65 @@ private val CarTypography =
         labelMedium = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium),
     )
 
-/** Android Auto's corners (estimated from its renders, as in AARE's AndroidAutoTheme). */
+/** Modern Material 3 Expressive corners tailored for large vehicle displays. */
 private val CarShapes =
     Shapes(
-        extraSmall = RoundedCornerShape(4.dp),
-        small = RoundedCornerShape(8.dp),
-        medium = RoundedCornerShape(16.dp),
-        large = RoundedCornerShape(24.dp),
-        extraLarge = RoundedCornerShape(28.dp),
+        extraSmall = RoundedCornerShape(8.dp),
+        small = RoundedCornerShape(12.dp),
+        medium = RoundedCornerShape(20.dp),
+        large = RoundedCornerShape(28.dp),
+        extraLarge = RoundedCornerShape(32.dp),
     )
 
 private fun autoScheme(text: Color) =
     darkColorScheme(
-        primary = Color(0xFF8AB4F8),
-        onPrimary = Color(0xFF062E6F),
-        primaryContainer = Color(0xFF1F3A5F),
-        onPrimaryContainer = Color(0xFFD3E3FD),
-        secondary = Color(0xFFBDC1C6),
-        onSecondary = Color(0xFF202124),
-        secondaryContainer = Color(0xFF3C4043),
-        onSecondaryContainer = Color(0xFFE8EAED),
-        tertiary = Color(0xFFFDD663),
-        onTertiary = Color(0xFF3C2F00),
-        background = Color.Black,
+        primary = Color(0xFF9AC5FF),
+        onPrimary = Color(0xFF002D62),
+        primaryContainer = Color(0xFF19375E),
+        onPrimaryContainer = Color(0xFFD8E6FF),
+        secondary = Color(0xFFC2CAD6),
+        onSecondary = Color(0xFF1B2028),
+        secondaryContainer = Color(0xFF282E38),
+        onSecondaryContainer = Color(0xFFE7ECF3),
+        tertiary = Color(0xFFFFD666),
+        onTertiary = Color(0xFF3A2D00),
+        background = Color(0xFF090B0E),
         onBackground = text,
-        surface = Color.Black,
+        surface = Color(0xFF090B0E),
         onSurface = text,
-        surfaceVariant = Color(0xFF303134),
-        onSurfaceVariant = Color(0xFFB8B8B8),
-        surfaceContainerLowest = Color.Black,
-        surfaceContainerLow = Color(0xFF202124),
-        surfaceContainer = Color(0xFF303134),
-        surfaceContainerHigh = Color(0xFF35363A),
-        surfaceContainerHighest = Color(0xFF3C4043),
-        outline = Color(0xFF5F6368),
-        outlineVariant = Color(0xFF3C4043),
+        surfaceVariant = Color(0xFF1F242C),
+        onSurfaceVariant = Color(0xFFB5BDC9),
+        surfaceContainerLowest = Color(0xFF050608),
+        surfaceContainerLow = Color(0xFF12151A),
+        surfaceContainer = Color(0xFF181C23),
+        surfaceContainerHigh = Color(0xFF20252E),
+        surfaceContainerHighest = Color(0xFF29303B),
+        outline = Color(0xFF5D6675),
+        outlineVariant = Color(0xFF2B313C),
         error = Color(0xFFF28B82),
     )
 
-private val NightScheme = autoScheme(text = Color(0xFFF5F5F5))
+private val NightScheme = autoScheme(text = Color(0xFFF4F6FA))
 private val DayScheme =
     lightColorScheme(
         primary = Color(0xFF1558B0),
         onPrimary = Color.White,
-        primaryContainer = Color(0xFFD3E3FD),
-        onPrimaryContainer = Color(0xFF062E6F),
-        secondary = Color(0xFF414852),
-        secondaryContainer = Color(0xFFE8EEF6),
-        onSecondaryContainer = Color(0xFF202124),
-        background = Color(0xFFF7F9FC),
-        onBackground = Color(0xFF202124),
-        surface = Color.White,
-        onSurface = Color(0xFF202124),
-        surfaceVariant = Color(0xFFE9EEF5),
-        onSurfaceVariant = Color(0xFF414852),
+        primaryContainer = Color(0xFFD6E4FF),
+        onPrimaryContainer = Color(0xFF05295F),
+        secondary = Color(0xFF424A56),
+        secondaryContainer = Color(0xFFE9EEF5),
+        onSecondaryContainer = Color(0xFF1A1F26),
+        background = Color(0xFFF5F7FB),
+        onBackground = Color(0xFF181C22),
+        surface = Color(0xFFF5F7FB),
+        onSurface = Color(0xFF181C22),
+        surfaceVariant = Color(0xFFE8EDF5),
+        onSurfaceVariant = Color(0xFF444C59),
         surfaceContainerLowest = Color.White,
-        surfaceContainerLow = Color(0xFFF7F9FC),
-        surfaceContainer = Color(0xFFF0F4F9),
-        surfaceContainerHigh = Color(0xFFE9EEF5),
-        surfaceContainerHighest = Color(0xFFDEE5EF),
+        surfaceContainerLow = Color.White,
+        surfaceContainer = Color(0xFFEDF1F7),
+        surfaceContainerHigh = Color(0xFFE5EAF2),
+        surfaceContainerHighest = Color(0xFFDBE2EC),
     )
 
 private val DayCarColors =
@@ -182,7 +182,7 @@ private val DayCarColors =
         yellow = Color(0xFF855100),
     )
 
-/** The car app host's theme: Android Auto's look (colours, corners) with AARE's car type scale. */
+/** Car app host theme styled with sleek Material 3 Expressive surfaces, generous radii, and glare-free night contrast. */
 @Composable
 fun CarHostTheme(
     night: Boolean,
@@ -191,7 +191,7 @@ fun CarHostTheme(
     MaterialTheme(colorScheme = if (night) NightScheme else DayScheme, typography = CarTypography, shapes = CarShapes) {
         CompositionLocalProvider(
             LocalCarColors provides (if (night) AutoCarColors else DayCarColors),
-            LocalCarDimens provides CarDimens(cardRadius = 24.dp),
+            LocalCarDimens provides CarDimens(cardRadius = 28.dp),
             content = content,
         )
     }

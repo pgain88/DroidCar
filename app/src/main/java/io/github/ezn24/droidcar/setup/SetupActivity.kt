@@ -547,8 +547,6 @@ class SetupActivity : AppCompatActivity() {
             listOf(
                 Triple(ConnectProtocol.CARPLAY, R.string.setup_proto_carplay, R.string.setup_proto_carplay_desc),
                 Triple(ConnectProtocol.ANDROID_AUTO, R.string.setup_proto_aa, R.string.setup_proto_aa_desc),
-                Triple(ConnectProtocol.CARLIFE, R.string.setup_proto_carlife, R.string.setup_proto_carlife_desc),
-                Triple(ConnectProtocol.CARLINK, R.string.setup_proto_carlink, R.string.setup_proto_carlink_desc),
             )
         val aaSettings =
             remember {
@@ -1165,9 +1163,11 @@ class SetupActivity : AppCompatActivity() {
 
     private fun granted(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
-    @SuppressLint("MissingPermission")
-    private fun bondedDevices(): List<Pair<String, String>> =
-        runCatching {
+    private fun bondedDevices(): List<Pair<String, String>> {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && !granted(Manifest.permission.BLUETOOTH_CONNECT)) {
+            return emptyList()
+        }
+        return runCatching {
             (getSystemService(Context.BLUETOOTH_SERVICE) as android.bluetooth.BluetoothManager)
                 .adapter
                 ?.bondedDevices
@@ -1175,6 +1175,7 @@ class SetupActivity : AppCompatActivity() {
                 .map { (it.name ?: it.address) to it.address }
                 .sortedBy { it.first.lowercase() }
         }.getOrDefault(emptyList())
+    }
 
     private companion object {
         const val KEY_PAGE = "setup_page"

@@ -1,9 +1,12 @@
 package io.github.ezn24.droidcar.cars
 
-import android.annotation.SuppressLint
+import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import io.github.ezn24.droidcar.SessionController
 import io.github.ezn24.droidcar.launcher.settings.ConnectProtocol
 import org.json.JSONArray
@@ -286,12 +289,16 @@ object KnownCars {
         iconFile(key)?.takeIf { it.isFile }?.let { runCatching { android.graphics.BitmapFactory.decodeFile(it.path) }.getOrNull() }
 
     /** The bonded device's name for [address], or null (no permission, not bonded). */
-    @SuppressLint("MissingPermission")
     fun bluetoothName(
         context: Context,
         address: String?,
     ): String? {
         if (address.isNullOrBlank()) return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return null
+        }
         return runCatching {
             context
                 .getSystemService(BluetoothManager::class.java)

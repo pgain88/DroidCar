@@ -1,7 +1,6 @@
 package io.github.ezn24.droidcar.iap2
 
 import io.github.ezn24.droidcar.HeadUnitProfile
-import io.github.ezn24.droidcar.bt.CfMotoPolicy
 import io.github.ezn24.droidcar.media.CarNowPlaying
 import io.github.ezn24.droidcar.nav.CarRouteGuidance
 import io.github.ezn24.droidcar.transport.Iap2LinkChannel
@@ -1378,7 +1377,7 @@ class Iap2SenderSession(
             carMaker = carMaker,
             carModel = carModel,
             candidateUuid = if (carModel?.startsWith("MGU", true) == true) deviceUuid() else null,
-            mguUuid = if (vehicleProfile == HeadUnitProfile.BMW_MGU_35_P) deviceUuid() else null,
+            mguUuid = null,
             recheckWifi = vehicleProfile.recheckHotspot(),
             ssid = params[1]?.value?.asStringOrEmpty() ?: "",
             passphrase = params[2]?.value?.asStringOrEmpty() ?: "",
@@ -1451,7 +1450,7 @@ class Iap2SenderSession(
             publicKey = params[4]?.value?.asStringOrEmpty(),
             sourceVersion = params[5]?.value?.asStringOrEmpty(),
             ipAddresses = addresses,
-            bike = CfMotoPolicy.scopedHotspot(cfMotoEarlyAvailability, ap?.ssid),
+            bike = false,
         )
     }
 
@@ -1529,13 +1528,7 @@ class Iap2SenderSession(
         carMaker = manufacturer
         carModel = model
         vehicleProfile = HeadUnitProfile.identify(manufacturer, model)
-        cfMotoEarlyAvailability =
-            CfMotoPolicy.earlyAvailability(
-                model,
-                params[0x14]?.value,
-                receives?.contains(Iap2MessageIds.CARPLAY_AVAILABILITY) == true,
-                sends?.contains(Iap2MessageIds.CARPLAY_START_SESSION) == true,
-            )
+        cfMotoEarlyAvailability = false
         if (sends != null) {
             // Later optional messages (0x6800/0x4301) are judged by this list for whether they will come, avoiding idle waits in
             // fixed windows

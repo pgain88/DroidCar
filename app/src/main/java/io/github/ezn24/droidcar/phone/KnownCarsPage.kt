@@ -35,9 +35,6 @@ internal fun protocolLabel(p: ConnectProtocol): String =
     when (p) {
         ConnectProtocol.CARPLAY -> "CarPlay"
         ConnectProtocol.ANDROID_AUTO -> "Android Auto"
-        ConnectProtocol.CARLIFE -> "CarLife"
-        ConnectProtocol.CARLINK -> "CarLink"
-        else -> p.name
     }
 
 @Composable

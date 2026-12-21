@@ -142,8 +142,12 @@ class Iap2BluetoothClient internal constructor(
                     receiverContext: Context,
                     intent: android.content.Intent,
                 ) {
-                    @Suppress("DEPRECATION")
-                    val hit = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                    val hit =
+                        androidx.core.content.IntentCompat.getParcelableExtra(
+                            intent,
+                            BluetoothDevice.EXTRA_DEVICE,
+                            BluetoothDevice::class.java,
+                        )
                     if (hit?.address == device.address) latch.countDown()
                 }
             }
@@ -181,7 +185,6 @@ class Iap2BluetoothClient internal constructor(
 
     /** Addresses whose "already connected" state was looked up this round (no event tells about a link older than the process). */
     private val linkLookedUp = java.util.Collections.synchronizedSet(HashSet<String>())
-    private val bmwNoted = java.util.Collections.synchronizedSet(HashSet<String>())
 
     /** Runs [LinkOrderPolicy.Step.RestartBluetooth] for a car; every other step is returned unchanged. */
     private fun nextStep(
@@ -191,9 +194,6 @@ class Iap2BluetoothClient internal constructor(
     ): LinkOrderPolicy.Step {
         val address = device.address
         if (linkLookedUp.add(address) && BtProfiles.connectedNames(context, address).isNotEmpty()) linkOrder.linkSeen(address)
-        if (LinkOrderPolicy.isCfMoto(name) || LinkOrderPolicy.isCfMoto(targetProvider()?.name)) {
-            return linkOrder.nextCfMoto(address)
-        }
         val target = targetProvider()?.takeIf { it.address.equals(address, true) }
         if ((
                 HeadUnitProfile.adapter(
@@ -219,16 +219,6 @@ class Iap2BluetoothClient internal constructor(
             log("LINK: advice for $name - $it")
             onAdvice(it)
         }
-        if (step is LinkOrderPolicy.Step.Dial && LinkOrderPolicy.waitsForItsCall(name, linkOrder.order(address))) {
-            if (bmwNoted.add(
-                    address,
-                )
-            ) {
-                log("LINK: $name is a BMW head unit that has not worked yet: it calls the phone itself, DroidCar does not dial it")
-            }
-            linkOrder.dialEnded(address)
-            return LinkOrderPolicy.Step.Wait
-        }
         if (step != LinkOrderPolicy.Step.RestartBluetooth) return step
         if (!running || generation.get() != myGeneration) return LinkOrderPolicy.Step.Wait
         log("LINK: $name has not started CarPlay on this Bluetooth connection - restarting the phone's Bluetooth for a new one")
@@ -245,8 +235,12 @@ class Iap2BluetoothClient internal constructor(
                 receiverContext: Context,
                 intent: android.content.Intent,
             ) {
-                @Suppress("DEPRECATION")
-                val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
+                val device =
+                    androidx.core.content.IntentCompat.getParcelableExtra(
+                        intent,
+                        BluetoothDevice.EXTRA_DEVICE,
+                        BluetoothDevice::class.java,
+                    ) ?: return
                 when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)) {
                     BluetoothDevice.BOND_BONDING ->
                         if (linkOrder.bondingStarted(device.address)) {
@@ -386,7 +380,7 @@ class Iap2BluetoothClient internal constructor(
                 // disconnect fallback
                 // would even hit other online devices); only after confirming ...caff do we enter the "disconnect + connect" flow. A
                 // user-selected target skips the gate (explicitly chosen, keep the original path and timing).
-                if (targetProvider() == null && !LinkOrderPolicy.isCfMoto(name) && !awaitIap2Service(device)) {
+                if (targetProvider() == null && !awaitIap2Service(device)) {
                     if (skippedNoService.add(device.address)) {
                         log("BT-C: skipping \"$name\" (no iAP2 service found; not a CarPlay device, leaving its audio connection alone)")
                     }

@@ -118,6 +118,8 @@ fun SettingsSubpage(
         SettingsMenus.DISPLAY -> SubpageScaffold(id, onBack, displayPage(model))
         SettingsMenus.DEFAULT_MUSIC -> SubpageScaffold(id, onBack, musicPage())
         KNOWN_CARS_ROUTE -> KnownCarsPage(onBack)
+        VEHICLE_BUTTONS_ROUTE -> VehicleButtonsPage(onBack)
+        DEVELOPER_ROUTE -> DeveloperPage(model, onBack)
         PICTURE_ROUTE -> SubpageScaffold(stringResource(R.string.sp_sec_video), onBack) { item { PictureSettings(model) } }
         DASHBOARD_ROUTE -> SubpageScaffold(stringResource(R.string.sp_sec_dashboard), onBack) { item { DashboardSettings(model) } }
         APP_LAYOUT_ROUTE -> SubpageScaffold(stringResource(R.string.page_app_layout), onBack) { item { AppLayoutSettings() } }
@@ -1392,6 +1394,28 @@ internal fun PhoneOwnSettings(model: PhoneUiModel) {
                     .current(context),
             ).coerceAtLeast(0)
     var screenOff by remember { mutableStateOf(DisplayPrefs.screenOffOnConnect(context)) }
+    val themeModes = io.github.ezn24.droidcar.ui.PhoneTheme.Mode.entries
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(bottom = Defaults.SpaceSmall),
+        verticalArrangement = Arrangement.spacedBy(Defaults.SpaceSmall),
+    ) {
+        Text(
+            "App Theme",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = Defaults.SpaceLarge),
+        )
+        SegmentedChoice(
+            options = themeModes.map { it.label },
+            selected = themeModes.indexOf(model.themeMode).coerceAtLeast(0),
+            onSelect = { idx ->
+                val picked = themeModes[idx]
+                model.themeMode = picked
+                io.github.ezn24.droidcar.ui.PhoneTheme.setMode(context, picked)
+            },
+        )
+    }
     SettingsGroup(
         listOf(
             { s ->

@@ -149,6 +149,9 @@
             android:exported="true"
             android:permission="android.permission.DUMP">
             <intent-filter>
+                <action android:name="${applicationId}.CAPTURE_CAR" />
+                <action android:name="${applicationId}.EXPORT_LOG" />
+                <action android:name="${applicationId}.DUMP_NAV_UI" />
                 <action android:name="io.github.ezn24.droidcar.CAPTURE_CAR" />
                 <action android:name="io.github.ezn24.droidcar.EXPORT_LOG" />
                 <action android:name="io.github.ezn24.droidcar.DUMP_NAV_UI" />

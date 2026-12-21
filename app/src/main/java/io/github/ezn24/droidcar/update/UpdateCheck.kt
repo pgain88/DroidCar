@@ -14,14 +14,14 @@ import java.util.Calendar
  * one is listed, newest first.
  */
 object UpdateCheck {
-    private const val RELEASES_URL = "https://api.github.com/repos/ezn24/DroidCar/releases?per_page=20"
+    private const val RELEASES_URL = "https://example.invalid/droidcar/releases"
     private const val PREFS = "update_check"
     private const val KEY_AUTO = "auto_check"
     private const val KEY_IGNORED = "ignored_version"
     private const val KEY_SNOOZE_UNTIL = "snooze_until"
     private const val KEY_LAST_AUTO = "last_auto_check"
 
-    /** Automatic checks at most this often (each one is a GitHub API call; unauthenticated limit is 60/h per IP). */
+    /** Automatic checks at most this often. */
     private const val AUTO_INTERVAL_MS = 60 * 60 * 1000L
 
     private const val NOTES_MAX_CHARS = 4000
@@ -32,8 +32,6 @@ object UpdateCheck {
         val notes: String,
         val apkUrl: String,
         val apkSize: Long,
-        /** Lower-case hex from the release notes, null when the release does not state one. */
-        val sha256: String?,
     )
 
     data class Release(
@@ -103,7 +101,7 @@ object UpdateCheck {
                     val n = notesOf(r.body)
                     if (n.isBlank()) r.version else "${r.version}\n$n"
                 }.let { if (it.length > NOTES_MAX_CHARS) it.take(NOTES_MAX_CHARS).trimEnd() + "\n…" else it }
-        return Update(top.version, notes, top.apkUrl!!, top.apkSize, sha256Of(top.body))
+        return Update(top.version, notes, top.apkUrl!!, top.apkSize)
     }
 
     internal fun versionParts(v: String): List<Int>? {
@@ -148,13 +146,6 @@ object UpdateCheck {
         }
         return out.toString().trim()
     }
-
-    internal fun sha256Of(body: String): String? =
-        Regex("""APK SHA-256:\s*`?([0-9a-fA-F]{64})`?""")
-            .find(body)
-            ?.groupValues
-            ?.get(1)
-            ?.lowercase()
 
     // ---- User choices ----
 

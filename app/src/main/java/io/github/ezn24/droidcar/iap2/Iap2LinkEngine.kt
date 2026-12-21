@@ -33,7 +33,6 @@ class Iap2LinkEngine(
      * (owner-measured, upstream shaonialife/cardeck#25).
      */
     initialSequence: Int = DEFAULT_INITIAL_SEQUENCE,
-    private val mguWifi: Boolean = false,
 ) {
     enum class State { IDLE, NEGOTIATING, NORMAL, DEAD }
 
@@ -398,13 +397,7 @@ class Iap2LinkEngine(
     internal val controlVersion: Int?
         get() = peerSynchronization?.sessions?.firstOrNull { it.kind == CONTROL_KIND }?.version
 
-    internal val suppressStandaloneAck: Boolean
-        get() {
-            val peer = peerSynchronization ?: return false
-            return mguWifi && state == State.NORMAL &&
-                peer.retransmissionTimeoutMillis == 0 && peer.acknowledgementTimeoutMillis == 0 &&
-                peer.maxRetransmissions == 0 && peer.maxAcknowledgements == 0
-        }
+    internal val suppressStandaloneAck: Boolean = false
 
     fun takeOutput(): ByteArray {
         val bytes = output.toByteArray()
@@ -894,12 +887,7 @@ class Iap2LinkEngine(
         while (sendBacklog.isNotEmpty()) {
             val packet = sendBacklog.first()
             val peer = peerSynchronization
-            val window =
-                if (mguWifi && peer != null) {
-                    minOf(declaredMaxOutgoing, peer.maxOutgoing).coerceIn(1, 127)
-                } else {
-                    declaredMaxOutgoing
-                }
+            val window = declaredMaxOutgoing
             if (!suppressStandaloneAck && lastSentAcknowledged != null &&
                 sequenceDistance(sentSequence, lastSentAcknowledged!!) >= window
             ) {

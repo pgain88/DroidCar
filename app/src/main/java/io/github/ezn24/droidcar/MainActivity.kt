@@ -709,148 +709,19 @@ class MainActivity : AppCompatActivity() {
         DarkMessageDialog.show(this, UiStrings.text(R.string.aa_help_title), UiStrings.text(R.string.aa_help_body), actions)
     }
 
-    // ---- In-app update (GitHub releases) ----
+    // ---- In-app update flow ----
 
-    private var updateAutoTried = false
-
-    /** Once per process, on the first resume: only release builds, after setup and disclaimer, never during a session. */
-    private fun maybeAutoCheckUpdate() {
-        if (updateAutoTried) return
-        updateAutoTried = true
-        if (BuildConfig.DEBUG || packageName.endsWith(".rd")) return
-        if (!io.github.ezn24.droidcar.setup.SetupPrefs
-                .done(this) ||
-            needsDisclaimerAtLaunch(DisclaimerPrefs.acceptedVersion(this), DisclaimerPrefs.CURRENT_VERSION)
-        ) {
-            return
-        }
-        if (io.github.ezn24.droidcar.util.SessionHooks.isConnected) return
-        if (!UpdateCheck.autoCheckDue(this)) return
-        UpdateCheck.markAutoChecked(this)
-        checkForUpdate(manual = false)
-    }
-
-    private fun checkForUpdate(manual: Boolean) {
-        if (manual) snack(UiStrings.text(R.string.update_checking))
-        Bg.run("update-check") {
-            val result = runCatching { UpdateCheck.fetchNewer(BuildConfig.VERSION_NAME) }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                result
-                    .onFailure {
-                        log("UPDATE: check failed - ${it.message}")
-                        if (manual) snack(UiStrings.text(R.string.update_check_failed))
-                    }.onSuccess { update ->
-                        when {
-                            update == null -> {
-                                log("UPDATE: ${BuildConfig.VERSION_NAME} is up to date")
-                                if (manual) snack(UiStrings.text(R.string.update_none))
-                            }
-                            !manual && UpdateCheck.isIgnored(this, update.version) ->
-                                log("UPDATE: ${update.version} available, ignored by the user")
-                            else -> {
-                                log("UPDATE: ${update.version} available (installed ${BuildConfig.VERSION_NAME})")
-                                showUpdateDialog(update)
-                            }
-                        }
-                    }
-            }
-        }
-    }
-
-    private fun showUpdateDialog(update: UpdateCheck.Update) {
-        val message =
-            getString(R.string.update_current, BuildConfig.VERSION_NAME) +
-                if (update.notes.isBlank()) "" else "\n\n" + update.notes
-        DarkMessageDialog.show(
-            this,
-            getString(R.string.update_title, update.version),
-            message,
-            listOf(
-                DarkMessageDialog.Action(UiStrings.text(R.string.update_install), DarkMessageDialog.Emphasis.PRIMARY) {
-                    startUpdate(update)
-                },
-                DarkMessageDialog.Action(UiStrings.text(R.string.update_not_today)) {
-                    UpdateCheck.snoozeToday(this)
-                },
-                DarkMessageDialog.Action(UiStrings.text(R.string.update_ignore)) {
-                    UpdateCheck.ignore(this, update.version)
-                },
-            ),
+    private val updateFlow by lazy {
+        io.github.ezn24.droidcar.update.UpdateFlow(
+            activity = this,
+            log = ::log,
+            snack = { text, duration -> snack(text, duration) },
         )
     }
 
-    private fun startUpdate(update: UpdateCheck.Update) {
-        // The system's install confirmation opens on the focused display, which is a car display during a session
-        if (io.github.ezn24.droidcar.util.SessionHooks.isConnected) {
-            snack(UiStrings.text(R.string.update_disconnect_first))
-            return
-        }
-        if (!packageManager.canRequestPackageInstalls()) {
-            DarkMessageDialog.show(
-                this,
-                UiStrings.text(R.string.update_allow_title),
-                UiStrings.text(R.string.update_allow_body),
-                listOf(
-                    DarkMessageDialog.Action(UiStrings.text(R.string.update_allow_open), DarkMessageDialog.Emphasis.PRIMARY) {
-                        runCatching {
-                            startActivity(
-                                Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")),
-                            )
-                        }
-                    },
-                    DarkMessageDialog.Action(UiStrings.text(R.string.aa_help_ok)) {},
-                ),
-            )
-            return
-        }
-        val cancelled =
-            java.util.concurrent.atomic
-                .AtomicBoolean(false)
-        val bar =
-            android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 100
-                isIndeterminate = true
-                val pad = (16 * resources.displayMetrics.density).toInt()
-                setPadding(0, pad / 2, 0, pad / 2)
-            }
-        val dialog =
-            DarkMessageDialog.show(
-                this,
-                getString(R.string.update_downloading_title, update.version),
-                UiStrings.text(R.string.update_downloading_body),
-                listOf(DarkMessageDialog.Action(UiStrings.text(R.string.update_cancel)) { cancelled.set(true) }),
-                cancelable = false,
-                extra = bar,
-            )
-        log("UPDATE: downloading ${update.version}")
-        Bg.run("update-download") {
-            val result =
-                runCatching {
-                    val apk =
-                        UpdateInstaller.download(this, update, { cancelled.get() }) { pct ->
-                            runOnUiThread {
-                                bar.isIndeterminate = pct < 0
-                                if (pct >= 0) bar.progress = pct
-                            }
-                        }
-                    UpdateInstaller.install(this, apk)
-                }
-            runOnUiThread {
-                runCatching { dialog.dismiss() }
-                result.onFailure {
-                    if (it is UpdateInstaller.Cancelled) {
-                        log("UPDATE: download cancelled")
-                        return@onFailure
-                    }
-                    log("UPDATE: update failed - ${it.message}")
-                    val text =
-                        if (it.message == "SHA-256 mismatch") R.string.update_failed_verify else R.string.update_failed_download
-                    snack(UiStrings.text(text), 4_000L)
-                }
-            }
-        }
-    }
+    private fun maybeAutoCheckUpdate() = updateFlow.maybeAutoCheck()
+
+    private fun checkForUpdate(manual: Boolean) = updateFlow.check(manual)
 
     /** Android Auto's own settings screen, else its app info page, else null (not installed). */
     private fun androidAutoSettingsIntent(): Intent? =
@@ -1074,6 +945,9 @@ class MainActivity : AppCompatActivity() {
         ui.pureBlack =
             io.github.ezn24.droidcar.ui.PhoneTheme
                 .pureBlack(this)
+        ui.themeMode =
+            io.github.ezn24.droidcar.ui.PhoneTheme
+                .mode(this)
         ui.tab = (savedInstanceState?.getInt(KEY_TAB, TAB_CONNECT) ?: TAB_CONNECT).coerceIn(TAB_CONNECT, TAB_DIAG)
         setContent {
             io.github.ezn24.droidcar.phone
@@ -1554,18 +1428,7 @@ class MainActivity : AppCompatActivity() {
     private fun tickHero() {
         val s =
             when {
-                SessionController.videoSender?.isRunning == true -> {
-                    // MGU takes video frames while its own UI is still waiting for the iAP2 control session.
-                    val client = SessionController.currentClient
-                    if (client?.mguStartup?.ready == false) {
-                        HeroState.CONNECTING
-                    } else {
-                        HeroState.CONNECTED
-                    }
-                }
-
-                io.github.ezn24.droidcar.carlife.CarLifeController.streaming -> HeroState.CONNECTED
-                io.github.ezn24.droidcar.iccoa.IccoaController.streaming -> HeroState.CONNECTED
+                SessionController.videoSender?.isRunning == true -> HeroState.CONNECTED
                 io.github.ezn24.droidcar.aa.AndroidAutoController.streaming -> HeroState.CONNECTED
                 SessionController.isSessionRunning() || SessionController.sessionStarting.get() ->
                     HeroState.CONNECTING
@@ -1603,7 +1466,6 @@ class MainActivity : AppCompatActivity() {
                         .text(R.string.screen_044)
             }
         }
-        maybeAskIccoaPin()
         updateConnectedSubline()
         updateHeroStats()
         updateAudioTag()
@@ -1616,17 +1478,11 @@ class MainActivity : AppCompatActivity() {
      */
     private fun updateHeroStats() {
         if (heroState != HeroState.CONNECTED) return
-        val carLife = io.github.ezn24.droidcar.carlife.CarLifeController
-        val iccoa = io.github.ezn24.droidcar.iccoa.IccoaController
         val onCarPlay = SessionController.videoSender?.isRunning == true
-        val onCarLife = carLife.streaming && !onCarPlay
-        val onIccoa = iccoa.streaming && !onCarPlay && !onCarLife
         val aa = io.github.ezn24.droidcar.aa.AndroidAutoController
-        val onAa = aa.streaming && !onCarPlay && !onCarLife && !onIccoa
+        val onAa = aa.streaming && !onCarPlay
         val sent =
             when {
-                onCarLife -> carLife.framesSent
-                onIccoa -> iccoa.framesSent
                 onAa -> aa.framesSent
                 else -> SessionController.videoSender?.framesSentTotal ?: 0
             }
@@ -1721,58 +1577,14 @@ class MainActivity : AppCompatActivity() {
         ui.ctaEnabled = true
     }
 
-    private var iccoaPinDialog: androidx.appcompat.app.AlertDialog? = null
-
-    /** An ICCOA head unit shows a 6-digit code: ask for it once per request (polled with the hero card). */
-    private fun maybeAskIccoaPin() {
-        val iccoa = io.github.ezn24.droidcar.iccoa.IccoaController
-        if (!iccoa.pinRequested) {
-            if (iccoaPinDialog?.isShowing == true) iccoaPinDialog?.dismiss()
-            iccoaPinDialog = null
-            return
-        }
-        if (iccoaPinDialog?.isShowing == true || !uiResumed) return
-        val field =
-            android.widget.EditText(this).apply {
-                inputType = android.text.InputType.TYPE_CLASS_NUMBER
-                filters = arrayOf(android.text.InputFilter.LengthFilter(6))
-                hint = "000000"
-                textSize = 24f
-                gravity = android.view.Gravity.CENTER
-                letterSpacing = 0.3f
-            }
-        iccoaPinDialog =
-            DarkMessageDialog.show(
-                activity = this,
-                title = getString(R.string.iccoa_pin_title),
-                message = iccoa.status?.takeIf { it.isNotBlank() } ?: getString(R.string.iccoa_msg_enter_code),
-                extra = field,
-                cancelable = false,
-                actions =
-                    listOf(
-                        DarkMessageDialog.Action(getString(R.string.iccoa_pin_cancel)) { iccoa.cancelPin() },
-                        DarkMessageDialog.Action(getString(R.string.iccoa_pin_connect), DarkMessageDialog.Emphasis.PRIMARY) {
-                            val pin = field.text.toString().trim()
-                            if (pin.length == 6) iccoa.submitPin(pin) else iccoa.cancelPin()
-                        },
-                    ),
-            )
-        field.requestFocus()
-    }
-
     private fun updateConnectedSubline() {
         if (heroState != HeroState.CONNECTED) return
         val elapsed = SystemClock.elapsedRealtime() - connectedAt
         val mm = elapsed / 60_000
         val ss = elapsed % 60_000 / 1_000
-        // CarLife has no car hotspot name to show: name the protocol instead
         val onCarPlay = SessionController.videoSender?.isRunning == true
         val ssid =
-            if (!onCarPlay && io.github.ezn24.droidcar.carlife.CarLifeController.streaming) {
-                "Baidu CarLife"
-            } else if (!onCarPlay && io.github.ezn24.droidcar.iccoa.IccoaController.streaming) {
-                "ICCOA CarLink"
-            } else if (!onCarPlay && io.github.ezn24.droidcar.aa.AndroidAutoController.streaming) {
+            if (!onCarPlay && io.github.ezn24.droidcar.aa.AndroidAutoController.streaming) {
                 "Android Auto"
             } else {
                 ssidInput.text
@@ -1794,13 +1606,7 @@ class MainActivity : AppCompatActivity() {
             )
         // Redesigned hero: the car is the title, the chip names the protocol, the time sits in the details block
         heroStateText.text = ssid
-        val protocol =
-            when {
-                onCarPlay -> "CarPlay"
-                io.github.ezn24.droidcar.carlife.CarLifeController.streaming -> "CarLife"
-                io.github.ezn24.droidcar.iccoa.IccoaController.streaming -> "CarLink"
-                else -> "Android Auto"
-            }
+        val protocol = if (onCarPlay) "CarPlay" else "Android Auto"
         ui.heroChip = "$protocol · ${getString(R.string.hero_connected_chip)}"
         ui.detailTime = String.format(Locale.US, "%02d:%02d", mm, ss)
     }
@@ -2065,7 +1871,7 @@ class MainActivity : AppCompatActivity() {
         refreshPickerBonded()
         val dialog =
             io.github.ezn24.droidcar.ui.ComposeDialogs.show(this) { dismiss ->
-                io.github.ezn24.droidcar.phone.ui.PhoneTheme(pureBlack = ui.pureBlack) {
+                io.github.ezn24.droidcar.phone.ui.PhoneTheme(pureBlack = ui.pureBlack, themeMode = ui.themeMode) {
                     io.github.ezn24.droidcar.phone.TargetPickerSheet(
                         ui = picker,
                         onAuto = {
@@ -2168,18 +1974,23 @@ class MainActivity : AppCompatActivity() {
                 ) {
                     when (intent.action) {
                         BluetoothDevice.ACTION_FOUND -> {
-                            @Suppress("DEPRECATION")
                             val device =
-                                intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
-                                    ?: return
+                                androidx.core.content.IntentCompat.getParcelableExtra(
+                                    intent,
+                                    BluetoothDevice.EXTRA_DEVICE,
+                                    BluetoothDevice::class.java,
+                                ) ?: return
                             val rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, 0).toInt()
                             onTargetFound(device, rssi, bondedAddresses)
                         }
 
                         BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
                             val device =
-                                intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
-                                    ?: return
+                                androidx.core.content.IntentCompat.getParcelableExtra(
+                                    intent,
+                                    BluetoothDevice.EXTRA_DEVICE,
+                                    BluetoothDevice::class.java,
+                                ) ?: return
                             val state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
                             targetPicker?.let { onBondStateChanged(it, device, state) }
                         }

@@ -137,11 +137,12 @@ object ConsumerKeys {
         return null
     }
 
-    /** Usage ID -> Android media key; returns 0 when there is no matching key (e.g. Repeat). */
+    /** Usage ID -> Android media/control key; returns 0 when there is no matching key (e.g. Repeat). */
     fun keyCodeFor(usage: Int): Int =
         when (usage) {
             0xB0 -> KeyEvent.KEYCODE_MEDIA_PLAY
             0xB1 -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            0xB2 -> KeyEvent.KEYCODE_VOICE_ASSIST
             0xB3 -> KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
             0xB4 -> KeyEvent.KEYCODE_MEDIA_REWIND
             0xB5 -> KeyEvent.KEYCODE_MEDIA_NEXT
@@ -149,6 +150,12 @@ object ConsumerKeys {
             0xB9 -> KeyEvent.KEYCODE_MEDIA_STOP
             // Play/Pause toggle (ChairPlay's middle media button; the usual single play key on newer units)
             0xCD -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            0xCF -> KeyEvent.KEYCODE_VOICE_ASSIST
+            0xE2 -> KeyEvent.KEYCODE_VOLUME_MUTE
+            0xE9 -> KeyEvent.KEYCODE_VOLUME_UP
+            0xEA -> KeyEvent.KEYCODE_VOLUME_DOWN
+            0x223 -> KeyEvent.KEYCODE_HOME
+            0x224 -> KeyEvent.KEYCODE_BACK
             else -> 0
         }
 
@@ -165,6 +172,7 @@ object ConsumerKeys {
         when (usage) {
             0xB0 -> "Play"
             0xB1 -> "Pause"
+            0xB2 -> "Voice/Record"
             0xB3 -> "Fast forward"
             0xB4 -> "Rewind"
             0xB5 -> "Next"
@@ -172,6 +180,12 @@ object ConsumerKeys {
             0xB9 -> "Stop"
             0xBC -> "Repeat"
             0xCD -> "Play/Pause"
+            0xCF -> "Voice Command"
+            0xE2 -> "Mute"
+            0xE9 -> "Volume Up"
+            0xEA -> "Volume Down"
+            0x223 -> "Home"
+            0x224 -> "Back"
             else -> "unknown(0x%02x)".format(usage)
         }
 }

@@ -267,7 +267,6 @@ class DualDisplayComposer(
      */
     @Volatile
     var targetFps: Int = 30
-    internal var flow: io.github.ezn24.droidcar.video.ChairPlayFlow? = null
 
     companion object {
         /** Solid dock colour before a wallpaper was read (#1C1C1F). */
@@ -1272,7 +1271,7 @@ class DualDisplayComposer(
         val ringVertices = floatBuffer(-1f, -1f, -x, -y, 1f, -1f, x, -y, 1f, 1f, x, y, -1f, 1f, -x, y, -1f, -1f, -x, -y)
         val glowProgram =
             runCatching {
-                val id = buildProgramFrom(ASSIST_GLOW_FRAGMENT)
+                val id = buildProgramFrom(ComposerGlSupport.ASSIST_GLOW_FRAGMENT)
                 val linked = IntArray(1)
                 GLES20.glGetProgramiv(id, GLES20.GL_LINK_STATUS, linked, 0)
                 check(linked[0] != 0) { GLES20.glGetProgramInfoLog(id) }
@@ -2327,10 +2326,7 @@ class DualDisplayComposer(
                 hi?.hasContent == true ||
                 map?.hasContent == true
             ) {
-                // Keep consuming app textures and servicing the cluster while the main socket is stalled.
-                if (flow?.blocked(android.os.SystemClock.uptimeMillis()) != true) {
-                    EGL14.eglSwapBuffers(display, outputSurface)
-                }
+                EGL14.eglSwapBuffers(display, outputSurface)
             }
             overlayDirty = false
             runCatching { renderAlt(map) }
@@ -2415,7 +2411,7 @@ class DualDisplayComposer(
                 // Only the cluster needs the new map frame: compose at the cluster's rate, not the main stream's 60 fps
                 // (the main picture is unchanged then; it used to be re-encoded at full rate just to feed a 30 fps alt stream)
                 val paceFps = if (!mainNew && altNew) altTarget!!.fps.coerceIn(1, targetFps) else targetFps
-                val intervalMs = composeIntervalMs(hasNew, now - lastChangeAt, flow?.pace(now, paceFps) ?: paceFps)
+                val intervalMs = composeIntervalMs(hasNew, now - lastChangeAt, paceFps)
                 val due = intervalMs - (now - lastComposeAt)
                 val waitMs = if (glowActive && !hasNew) minOf(due, nextGlow - now) else due
                 if (waitMs <= 0) {
@@ -2488,148 +2484,23 @@ class DualDisplayComposer(
     /** 2D program with the shared vertex shader and [fragment] (glass and blur passes). */
     private fun buildProgramFrom(fragment: String): Int = buildProgram(oes = false, fragmentOverride = fragment)
 
-    /** [oes] = true: external texture sampling (SurfaceTexture); false: plain 2D sampling (wallpaper bitmap). */
     private fun buildProgram(
         oes: Boolean,
         fragmentOverride: String? = null,
-    ): Int {
-        val fragment =
-            if (fragmentOverride != null) {
-                fragmentOverride
-            } else if (oes) {
-                """
-                #extension GL_OES_EGL_image_external : require
-                precision mediump float;
-                varying vec2 vTexCoord;
-                uniform samplerExternalOES uTexture;
-                uniform int uClipEnabled;
-                uniform vec4 uClipRect;
-                uniform vec4 uClipRadii;
-                uniform float uAlpha;
-                void main() {
-                    if (uClipEnabled == 1) {
-                        // One radius per corner (top-left, top-right, bottom-left, bottom-right on screen; GL y is up),
-                        // so a card beside a rounded screen corner can follow it (concentric corners)
-                        vec2 p = gl_FragCoord.xy;
-                        vec2 mid = (uClipRect.xy + uClipRect.zw) * 0.5;
-                        float r = p.y > mid.y ? (p.x < mid.x ? uClipRadii.x : uClipRadii.y)
-                                              : (p.x < mid.x ? uClipRadii.z : uClipRadii.w);
-                        if (r > 0.0) {
-                            vec2 c = clamp(p, uClipRect.xy + vec2(r), uClipRect.zw - vec2(r));
-                            if (distance(p, c) > r) discard;
-                        }
-                    }
-                    // uAlpha < 1 only during app transitions (premultiplied fade, blended ONE / ONE_MINUS_SRC_ALPHA)
-                    gl_FragColor = texture2D(uTexture, vTexCoord) * uAlpha;
-                }
-                """.trimIndent()
-            } else {
-                """
-                precision mediump float;
-                varying vec2 vTexCoord;
-                uniform sampler2D uTexture;
-                uniform float uAlpha;
-                void main() {
-                    // The bitmap is premultiplied alpha: all four channels must be scaled together for a correct overall fade
-                    gl_FragColor = texture2D(uTexture, vTexCoord) * uAlpha;
-                }
-                """.trimIndent()
-            }
-        val vertex =
-            """
-            attribute vec2 aPos;
-            attribute vec2 aTexCoord;
-            uniform mat4 uSTMatrix;
-            varying vec2 vTexCoord;
-            void main() {
-                gl_Position = vec4(aPos, 0.0, 1.0);
-                vTexCoord = (uSTMatrix * vec4(aTexCoord, 0.0, 1.0)).xy;
-            }
-            """.trimIndent()
+    ): Int = ComposerGlSupport.buildProgram(TAG, oes, fragmentOverride)
 
-        fun compile(
-            type: Int,
-            source: String,
-        ): Int {
-            val shader = GLES20.glCreateShader(type)
-            GLES20.glShaderSource(shader, source)
-            GLES20.glCompileShader(shader)
-            // A compile failure must leave a trace and throw: silently continuing = black screen with no way to
-            // diagnose (EGL has checkEgl, the GLSL layer was missed before)
-            val status = IntArray(1)
-            GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, status, 0)
-            if (status[0] == 0) {
-                Log.e(TAG, "GLSL compile failed (type=$type): ${GLES20.glGetShaderInfoLog(shader)}")
-                GLES20.glDeleteShader(shader)
-                throw IllegalStateException("GLSL compile type=$type")
-            }
-            return shader
-        }
-
-        val program = GLES20.glCreateProgram()
-        GLES20.glAttachShader(program, compile(GLES20.GL_VERTEX_SHADER, vertex))
-        GLES20.glAttachShader(program, compile(GLES20.GL_FRAGMENT_SHADER, fragment))
-        GLES20.glLinkProgram(program)
-        return program
-    }
-
-    /**
-     * Each draw's vertex/texture coordinates are written into these two **reused** direct buffers (GL thread only). Previously every
-     * draw called allocateDirect for two new buffers: 6~10 direct-memory allocations per frame, reclaimed by the Cleaner,
-     * a steady GC pressure on the composition thread. glDrawArrays reads the client array at call time, so reuse is safe.
-     */
     private val posBuf = floatBuffer(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
     private val texBuf = floatBuffer(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
 
     private fun vertexBuffer(
         buffer: FloatBuffer,
         vararg values: Float,
-    ): FloatBuffer {
-        buffer.clear()
-        buffer.put(values)
-        buffer.position(0)
-        return buffer
-    }
+    ): FloatBuffer = ComposerGlSupport.fillVertexBuffer(buffer, *values)
 
-    private fun floatBuffer(vararg values: Float): FloatBuffer =
-        ByteBuffer
-            .allocateDirect(values.size * 4)
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
-            .apply {
-                put(values)
-                position(0)
-            }
+    private fun floatBuffer(vararg values: Float): FloatBuffer = ComposerGlSupport.floatBuffer(*values)
 
     private fun checkEgl(
         ok: Boolean,
         stage: String,
-    ) {
-        if (!ok) {
-            Log.e(TAG, "EGL failed: $stage")
-            throw IllegalStateException("EGL $stage")
-        }
-    }
+    ) = ComposerGlSupport.checkEgl(TAG, ok, stage)
 }
-
-// The two colour waves and the soft halo share a 12-second period so time wraps without a jump.
-private const val ASSIST_GLOW_FRAGMENT = """
-    precision mediump float;
-    uniform vec4 uGlow;
-    void main() {
-        vec2 uv = gl_FragCoord.xy / uGlow.xy;
-        vec2 edge = min(uv, 1.0 - uv) * uGlow.xy;
-        float d = min(edge.x, edge.y) / min(uGlow.x, uGlow.y);
-        float t = 6.2831853 * uGlow.z;
-        float wave = 0.5 + 0.5 * sin(6.28 * uv.x + 4.2 * uv.y - 3.0 * t);
-        float crest = 0.5 + 0.5 * cos(9.1 * uv.x - 5.4 * uv.y + 5.0 * t);
-        vec3 blue = mix(vec3(0.04, 0.82, 1.0), vec3(0.23, 0.31, 1.0), wave);
-        vec3 rose = mix(vec3(0.58, 0.24, 1.0), vec3(1.0, 0.29, 0.55), wave);
-        vec3 rgb = mix(blue, rose, smoothstep(0.08, 0.98, crest));
-        float spread = (0.025 + 0.047 * wave * crest) * (0.55 + 0.45 * uGlow.w);
-        float halo = 1.0 - smoothstep(0.0, spread, d);
-        float core = 1.0 - smoothstep(0.001, 0.009, d);
-        float alpha = (0.55 * halo * halo + 0.45 * core) * uGlow.w;
-        gl_FragColor = vec4(mix(rgb, vec3(1.0), 0.20 * core) * alpha, alpha);
-    }
-"""

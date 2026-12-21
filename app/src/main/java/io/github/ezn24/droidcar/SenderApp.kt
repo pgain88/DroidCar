@@ -38,22 +38,18 @@ open class SenderApp : Application() {
         // this launch. It must be written here (Application is the earliest process entry point); anything later than
         // the first business log would count it as "history".
         DebugFileLog.markSessionStart(this)
+        io.github.ezn24.droidcar.util.ErrorShield.attach(this)
         io.github.ezn24.droidcar.audio.AudioGain
             .load(this)
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            Log.e(TAG, "Uncaught exception (thread ${thread.name}, swallowed to keep the process alive)", throwable)
-            // logcat is restricted on some ROMs and invisible in an exported log, so a swallowed
-            // crash used to leave no evidence at all: persist it where Diagnostics/export reads.
-            runCatching {
-                DebugFileLog.append(
-                    this,
-                    "CRASH: uncaught exception on thread ${thread.name} (swallowed, process kept alive)\n" +
-                        android.util.Log.getStackTraceString(throwable),
-                )
-                DebugFileLog.flushPending()
-            }
-            // Do not call previous: the default handler would killProcess the whole app
+            Log.e(TAG, "Uncaught exception (thread ${thread.name}, caught by ErrorShield)", throwable)
+            io.github.ezn24.droidcar.util.ErrorShield.capture(
+                source = "thread:${thread.name}",
+                throwable = throwable,
+                fatal = true,
+                showDialog = true,
+            )
+            // Do not call previous: ErrorShield keeps the process alive and shows the error dialog
         }
         // App install/uninstall/update: invalidate the shared app-list cache used by the desktop and head-unit settings
         val packageFilter =
@@ -76,6 +72,16 @@ open class SenderApp : Application() {
             },
             packageFilter,
         )
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        io.github.ezn24.droidcar.util.HardwareMonitor.recordTrimMemory(this, level)
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        io.github.ezn24.droidcar.util.HardwareMonitor.recordLowMemory(this)
     }
 
     companion object {

@@ -1760,66 +1760,11 @@ class CarInputServiceImpl(
 
     // ---- Wake keys under the dim cover (approach from Extinguish, GPL-3.0: read hardware keys with getevent) ----
 
-    private val wakeKeyLock = Any()
-    private var wakeKeyProcess: Process? = null
-    private val wakeKeys = java.util.concurrent.LinkedBlockingQueue<Int>()
+    private val wakeKeyWatcher by lazy { ShellWakeKeyWatcher(::fileLog) }
 
-    override fun awaitWakeKey(timeoutMs: Int): Int {
-        // -1: no reader (getevent missing / refused), so the caller stops asking instead of spinning
-        if (!ensureWakeKeyReader()) return -1
-        return wakeKeys.poll(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS) ?: 0
-    }
+    override fun awaitWakeKey(timeoutMs: Int): Int = wakeKeyWatcher.awaitKey(timeoutMs)
 
-    override fun stopWakeKeyWatch() {
-        val process =
-            synchronized(wakeKeyLock) {
-                wakeKeyProcess.also { wakeKeyProcess = null }
-            } ?: return
-        runCatching { process.destroy() }
-        wakeKeys.clear()
-        fileLog("WAKEKEY: reader stopped")
-    }
-
-    /** One `getevent -ql` per watch; the reader thread blocks on its output (no polling) and ends with the process. */
-    private fun ensureWakeKeyReader(): Boolean {
-        synchronized(wakeKeyLock) {
-            if (wakeKeyProcess?.isAlive == true) return true
-            val process =
-                runCatching { ProcessBuilder("getevent", "-ql").redirectErrorStream(true).start() }
-                    .onFailure { fileLog("WAKEKEY: getevent failed to start: $it") }
-                    .getOrNull() ?: return false
-            wakeKeyProcess = process
-            wakeKeys.clear()
-            if (!wakeKeyHookAdded) {
-                wakeKeyHookAdded = true
-                // The service exits with exitProcess on updates: do not leave getevent running as an orphan
-                Runtime.getRuntime().addShutdownHook(Thread { runCatching { wakeKeyProcess?.destroy() } })
-            }
-            Thread({
-                runCatching {
-                    process.inputStream.bufferedReader().forEachLine { line ->
-                        wakeKeyCodeOf(line)?.let { wakeKeys.offer(it) }
-                    }
-                }
-            }, "wake-key-reader").apply { isDaemon = true }.start()
-            fileLog("WAKEKEY: reader started")
-            return true
-        }
-    }
-
-    @Volatile
-    private var wakeKeyHookAdded = false
-
-    /** "/dev/input/event3: EV_KEY       KEY_VOLUMEDOWN       DOWN" -> KEYCODE_VOLUME_DOWN; anything else -> null. */
-    private fun wakeKeyCodeOf(line: String): Int? {
-        val parts = line.trim().split(Regex("\\s+"))
-        if (parts.size < 4 || parts[1] != "EV_KEY" || parts[3] != "DOWN") return null
-        return when (parts[2]) {
-            "KEY_VOLUMEUP" -> android.view.KeyEvent.KEYCODE_VOLUME_UP
-            "KEY_VOLUMEDOWN" -> android.view.KeyEvent.KEYCODE_VOLUME_DOWN
-            else -> null
-        }
-    }
+    override fun stopWakeKeyWatch() = wakeKeyWatcher.stop()
 
     // ---- Lock-screen streaming: displays on a VirtualDeviceManager device (see VirtualDeviceSession) ----
 
@@ -2269,127 +2214,9 @@ class CarInputServiceImpl(
      * the three token paths are ordered by measured pass rate (any ROM works as long as one path is usable);
      * power off/on all go through SurfaceControl.setDisplayPowerMode by reflection.
      */
-    private fun setPanelPower(on: Boolean): Boolean {
-        val token =
-            physicalDisplayToken() ?: run {
-                fileLog("setPanelPower($on) failed: no entry point gave the built-in display token")
-                return false
-            }
-        val mode = if (on) POWER_MODE_NORMAL else POWER_MODE_OFF
-        return try {
-            Class
-                .forName("android.view.SurfaceControl")
-                .getMethod("setDisplayPowerMode", IBinder::class.java, Integer.TYPE)
-                .invoke(null, token, mode)
-            true
-        } catch (t: Throwable) {
-            fileLog("setPanelPower($on) failed: $t")
-            false
-        }
-    }
+    private val panelPower by lazy { ShellPanelPower(::fileLog) }
 
-    /**
-     * Physical main display token, three paths tried in order (different ROMs remove different surfaces, trying all is the most robust):
-     * 1. SurfaceControl.getInternalDisplayToken: the only one that worked on Honor A17 (SDK 37),
-     *    put first (MagicOS kept this "older" API);
-     * 2. DisplayControl class loader: the canonical SDK 34+ entry (same as scrcpy: classes in services.jar
-     *    are visible only via ClassLoaderFactory + android_servers JNI);
-     * 3. SurfaceControl.getPhysicalDisplayIds/getPhysicalDisplayToken: the old Android 11~14 entry.
-     * The first physical display id is the built-in one (AOSP convention: the first array element is the default display).
-     */
-    // BlockedPrivateApi/DEPRECATION: this method deliberately uses hidden/deprecated APIs (the UserService runs in the shell
-    // domain and is not bound by the app-layer hidden-API enforcement; the runtime behavior of the three paths is
-    // confirmed on a real device).
-    @android.annotation.SuppressLint("BlockedPrivateApi")
-    @Suppress("DEPRECATION")
-    private fun physicalDisplayToken(): IBinder? {
-        // 1. getInternalDisplayToken (still kept in SurfaceControl on some ROMs)
-        runCatching {
-            val sc = SurfaceControl::class.java
-            (sc.getDeclaredMethod("getInternalDisplayToken").invoke(null) as? IBinder)?.let {
-                fileLog("token via getInternalDisplayToken")
-                return it
-            }
-        }.onFailure { fileLog("getInternalDisplayToken entry failed: ${it.message}") }
-        // 2. DisplayControl (newer systems: the methods moved out of SurfaceControl)
-        displayControlClass?.let { cls ->
-            runCatching {
-                val ids = cls.getMethod("getPhysicalDisplayIds").invoke(null) as LongArray
-                val id = ids.firstOrNull() ?: return@runCatching
-                (cls.getMethod("getPhysicalDisplayToken", Long::class.javaPrimitiveType!!).invoke(null, id) as? IBinder)?.let {
-                    fileLog("token via DisplayControl id=$id")
-                    return it
-                }
-            }.onFailure { fileLog("DisplayControl token entry failed: ${it.message}") }
-        }
-        // 3. getPhysicalDisplayIds/getPhysicalDisplayToken (Android 11~14)
-        runCatching {
-            val sc = SurfaceControl::class.java
-            val ids = sc.getDeclaredMethod("getPhysicalDisplayIds").invoke(null) as LongArray
-            val id = ids.firstOrNull() ?: return@runCatching
-            (sc.getDeclaredMethod("getPhysicalDisplayToken", Long::class.javaPrimitiveType).invoke(null, id) as? IBinder)?.let {
-                fileLog("token via SurfaceControl.getPhysicalDisplayToken id=$id")
-                return it
-            }
-        }.onFailure { fileLog("getPhysicalDisplayToken entry failed: ${it.message}") }
-        return null
-    }
-
-    /** DisplayControl class loader (for true screen-off): runs only inside the Shizuku UserService (shell uid). */
-    private val displayControlClass: Class<*>? by lazy {
-        try {
-            val factory = Class.forName("com.android.internal.os.ClassLoaderFactory")
-            val create =
-                factory.getDeclaredMethod(
-                    "createClassLoader",
-                    String::class.java,
-                    String::class.java,
-                    String::class.java,
-                    ClassLoader::class.java,
-                    Integer.TYPE,
-                    java.lang.Boolean.TYPE,
-                    String::class.java,
-                )
-            val classpath = System.getenv("SYSTEMSERVERCLASSPATH")
-            if (classpath.isNullOrEmpty()) {
-                fileLog("SYSTEMSERVERCLASSPATH is empty - cannot load DisplayControl")
-                return@lazy null
-            }
-            val loader =
-                create.invoke(
-                    null,
-                    classpath,
-                    null,
-                    null,
-                    ClassLoader.getSystemClassLoader(),
-                    0,
-                    true,
-                    null,
-                ) as ClassLoader
-            val cls = loader.loadClass("com.android.server.display.DisplayControl")
-            // The static JNI methods are registered in libandroid_servers.so; it must be loaded into this ClassLoader
-            registerAndroidServersLibrary(cls)
-            fileLog("DisplayControl ready")
-            cls
-        } catch (t: Throwable) {
-            fileLog("DisplayControl load failed (SDK ${Build.VERSION.SDK_INT}): $t")
-            null
-        }
-    }
-
-    /**
-     * Registers libandroid_servers.so's JNI into the ClassLoader of [cls] (same path as scrcpy).
-     *
-     * This class runs only in the Shizuku UserService (app_process of shell uid 2000) and is not subject to the app process's
-     * hidden-API restrictions; lint's BlockedPrivateApi judges by the targetSdk app process, hence the exemption here.
-     */
-    @SuppressLint("BlockedPrivateApi")
-    private fun registerAndroidServersLibrary(cls: Class<*>) {
-        val loadLibrary0 =
-            Runtime::class.java.getDeclaredMethod("loadLibrary0", Class::class.java, String::class.java)
-        loadLibrary0.isAccessible = true
-        loadLibrary0.invoke(Runtime.getRuntime(), cls, "android_servers")
-    }
+    private fun setPanelPower(on: Boolean): Boolean = panelPower.setPanelPower(on, POWER_MODE_NORMAL, POWER_MODE_OFF)
 
     override fun ping(): Boolean = injector != null
 

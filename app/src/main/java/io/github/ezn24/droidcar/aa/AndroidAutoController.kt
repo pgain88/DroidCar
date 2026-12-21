@@ -40,6 +40,7 @@ import net.prototux.aare.aap.Transport
 import net.prototux.aare.aap.channels.AudioChannel
 import net.prototux.aare.aap.channels.InputChannel
 import net.prototux.aare.aap.channels.MicrophoneChannel
+import net.prototux.aare.aap.channels.NavigationStatusChannel
 import net.prototux.aare.aap.channels.SensorChannel
 import net.prototux.aare.aap.channels.VideoChannel
 import net.prototux.aare.aap.channels.WifiProjectionChannel
@@ -97,6 +98,8 @@ object AndroidAutoController {
     private val audio = ArrayList<AudioChannel>()
 
     @Volatile private var mic: MicrophoneChannel? = null
+
+    @Volatile private var navStatus: NavigationStatusChannel? = null
 
     /** Car microphone PCM goes into the Shizuku mic injection while an app records (null = phone mic in use). */
     @Volatile private var micDataAt = 0L
@@ -291,10 +294,7 @@ object AndroidAutoController {
         }
     }
 
-    private fun otherProjectionRunning() =
-        SessionController.isStreaming() ||
-            io.github.ezn24.droidcar.carlife.CarLifeController.streaming ||
-            io.github.ezn24.droidcar.iccoa.IccoaController.streaming
+    private fun otherProjectionRunning() = SessionController.isStreaming()
 
     // ---- session ----
 
@@ -418,9 +418,23 @@ object AndroidAutoController {
     ) {
         when {
             s.hasMediaSinkService() && s.mediaSinkService.videoConfigsCount > 0 -> {
-                // Main display only (display type 0); an instrument cluster stream is not offered yet
-                if (s.mediaSinkService.displayType.number == 0 && video == null) {
+                val displayType = s.mediaSinkService.displayType.number
+                if (displayType == 0 && video == null) {
                     video = VideoChannel(s, videoListener).also { channels += it }
+                } else {
+                    val cfgList =
+                        s.mediaSinkService.videoConfigsList.joinToString {
+                            "${it.codecResolution.name}@${it.frameRate.name}"
+                        }
+                    val detail = "displayType=$displayType configs=[$cfgList]"
+                    log("AA: CLUSTER video sink advertised: $detail")
+                    ClusterProbe.update {
+                        it.copy(
+                            aaConnected = true,
+                            clusterVideoAdvertised = true,
+                            clusterVideoDetail = detail,
+                        )
+                    }
                 }
             }
             s.hasMediaSinkService() -> {
@@ -433,8 +447,32 @@ object AndroidAutoController {
             }
             s.hasInputSourceService() -> if (input == null) input = InputChannel(s, inputListener).also { channels += it }
             s.hasMediaSourceService() -> if (mic == null) mic = MicrophoneChannel(s, micListener).also { channels += it }
-            s.hasSensorSourceService() ->
-                channels +=
+            s.hasNavigationStatusService() -> {
+                if (navStatus == null) {
+                    val ch = NavigationStatusChannel(s)
+                    navStatus = ch
+                    channels += ch
+                    val opts = ch.imageOptions
+                    val imgInfo =
+                        if (ch.wantsImages) {
+                            "${opts.width}x${opts.height} (${opts.colourDepthBits}-bit)"
+                        } else {
+                            "Vector/text only"
+                        }
+                    log("AA: HUD/cluster navstatus advertised wantsImages=${ch.wantsImages} opts=$imgInfo minInterval=${ch.minIntervalMs}ms")
+                    ClusterProbe.update {
+                        it.copy(
+                            aaConnected = true,
+                            navStatusAvailable = true,
+                            navWantsImages = ch.wantsImages,
+                            navImageOptions = imgInfo,
+                            navMinIntervalMs = ch.minIntervalMs,
+                        )
+                    }
+                }
+            }
+            s.hasSensorSourceService() -> {
+                val ch =
                     SensorChannel(
                         s,
                         object : SensorChannel.Listener {
@@ -444,12 +482,195 @@ object AndroidAutoController {
                                     io.github.ezn24.droidcar.carapp.CarNight
                                         .setFromCar(it.nightMode, "Android Auto head unit")
                                 }
+                                recordTelemetry(batch)
                             }
                         },
                     )
+                val avail = ch.available.map { it.name.removePrefix("SENSOR_") }
+                ClusterProbe.update { it.copy(aaConnected = true, availableSensors = avail) }
+                log("AA: sensors advertised: ${avail.joinToString()}")
+                channels += ch
+            }
             s.hasWifiProjectionService() -> channels += WifiProjectionChannel(s)
             else -> Unit
         }
+    }
+
+    private fun recordTelemetry(batch: aap_protobuf.service.sensorsource.message.SensorBatchOuterClass.SensorBatch) {
+        val updates = LinkedHashMap<String, String>()
+        batch.speedDataList.lastOrNull()?.let {
+            val kmh = it.speedE3 / 1000.0
+            val mph = kmh * 0.621371
+            updates["Speed"] = "%.1f mph (%.1f km/h)".format(mph, kmh)
+            if (it.hasCruiseEngaged()) updates["Cruise"] = if (it.cruiseEngaged) "On (${it.cruiseSetSpeed})" else "Off"
+        }
+        batch.rpmDataList.lastOrNull()?.let {
+            updates["RPM"] = "%.0f".format(it.rpmE3 / 1000.0)
+        }
+        batch.gearDataList.lastOrNull()?.takeIf { it.hasGear() }?.let {
+            updates["Gear"] = it.gear.name.removePrefix("GEAR_")
+        }
+        batch.parkingBrakeDataList.lastOrNull()?.takeIf { it.hasParkingBrake() }?.let {
+            updates["Parking Brake"] = if (it.parkingBrake) "Engaged" else "Released"
+        }
+        batch.drivingStatusDataList.lastOrNull()?.takeIf { it.hasStatus() }?.let {
+            updates["Driving Status"] = "0x%X".format(it.status)
+        }
+        batch.fuelDataList.lastOrNull()?.let {
+            val parts = mutableListOf<String>()
+            if (it.hasFuelLevel()) parts += "${it.fuelLevel}%"
+            if (it.hasRange()) parts += "range ${it.range} km"
+            if (it.hasLowFuelWarning() && it.lowFuelWarning) parts += "LOW"
+            if (parts.isNotEmpty()) updates["Fuel"] = parts.joinToString(" • ")
+        }
+        batch.odometerDataList.lastOrNull()?.let {
+            updates["Odometer"] = "%.1f km".format(it.kmsE1 / 10.0)
+        }
+        batch.environmentDataList.lastOrNull()?.let {
+            if (it.hasTemperatureE3()) {
+                val c = it.temperatureE3 / 1000.0
+                val f = c * 9.0 / 5.0 + 32.0
+                updates["Outside Temp"] = "%.1f°F (%.1f°C)".format(f, c)
+            }
+        }
+        batch.hvacDataList.lastOrNull()?.let {
+            val cur = if (it.hasCurrentTemperatureE3()) "%.1f°C".format(it.currentTemperatureE3 / 1000.0) else "—"
+            val tgt = if (it.hasTargetTemperatureE3()) "%.1f°C".format(it.targetTemperatureE3 / 1000.0) else "—"
+            updates["HVAC (Read-Only)"] = "cur=$cur target=$tgt"
+        }
+        batch.doorDataList.lastOrNull()?.let {
+            val open = mutableListOf<String>()
+            if (it.hasHoodOpen() && it.hoodOpen) open += "Hood"
+            if (it.hasTrunkOpen() && it.trunkOpen) open += "Tailgate"
+            it.doorOpenList.forEachIndexed { i, isOpen -> if (isOpen) open += "Door${i + 1}" }
+            updates["Doors"] = if (open.isEmpty()) "All closed" else "Open: ${open.joinToString()}"
+        }
+        batch.lightDataList.lastOrNull()?.let {
+            val parts = mutableListOf<String>()
+            if (it.hasHeadLightState()) parts += it.headLightState.name
+            if (it.hasHazardLightsOn() && it.hazardLightsOn) parts += "HAZARDS"
+            if (parts.isNotEmpty()) updates["Lights"] = parts.joinToString(" • ")
+        }
+        batch.tirePressureDataList.lastOrNull()?.takeIf { it.tirePressuresE2Count > 0 }?.let {
+            updates["Tires (e2)"] = it.tirePressuresE2List.joinToString(" / ")
+        }
+        batch.compassDataList.lastOrNull()?.takeIf { it.hasBearingE6() }?.let {
+            updates["Compass"] = "%.1f°".format(it.bearingE6 / 1_000_000.0)
+        }
+        batch.nightModeDataList.lastOrNull()?.takeIf { it.hasNightMode() }?.let {
+            updates["Headlight Night Mode"] = if (it.nightMode) "Night" else "Day"
+        }
+        if (updates.isNotEmpty()) {
+            ClusterProbe.update { it.copy(telemetry = it.telemetry + updates) }
+        }
+    }
+
+    /** Sends a synthetic turn-by-turn test maneuver to the truck's HUD / cluster NavigationStatusChannel. */
+    fun sendTestHudManeuver(): String {
+        val ch = navStatus ?: return "No active Android Auto NavigationStatus channel (connect via AA first)."
+        return runCatching {
+            ch.status(aap_protobuf.service.navigationstatus.message.NavigationStatusOuterClass.NavigationStatus.NavigationStatusEnum.ACTIVE)
+            val state =
+                aap_protobuf.service.navigationstatus.message.NavigationStateOuterClass.NavigationState
+                    .newBuilder()
+                    .addSteps(
+                        aap_protobuf.service.navigationstatus.message.NavigationStepOuterClass.NavigationStep
+                            .newBuilder()
+                            .setManeuver(
+                                aap_protobuf.service.navigationstatus.message.NavigationManeuverOuterClass.NavigationManeuver
+                                    .newBuilder()
+                                    .setType(
+                                        aap_protobuf.service.navigationstatus.message.NavigationManeuverOuterClass.NavigationManeuver.NavigationType.TURN_NORMAL_RIGHT,
+                                    ),
+                            ).setRoad(
+                                aap_protobuf.service.navigationstatus.message.NavigationRoadOuterClass.NavigationRoad
+                                    .newBuilder()
+                                    .setName("Main St (TEST)"),
+                            ).setCue(
+                                aap_protobuf.service.navigationstatus.message.NavigationCueOuterClass.NavigationCue
+                                    .newBuilder()
+                                    .addAlternateText("Turn right onto Main St"),
+                            ),
+                    ).build()
+            val pos =
+                aap_protobuf.service.navigationstatus.message.NavigationCurrentPositionOuterClass.NavigationCurrentPosition
+                    .newBuilder()
+                    .setStepDistance(
+                        aap_protobuf.service.navigationstatus.message.NavigationStepDistanceOuterClass.NavigationStepDistance
+                            .newBuilder()
+                            .setDistance(
+                                aap_protobuf.service.navigationstatus.message.NavigationDistanceOuterClass.NavigationDistance
+                                    .newBuilder()
+                                    .setMeters(320)
+                                    .setDisplayValue("0.2")
+                                    .setDisplayUnits(
+                                        aap_protobuf.service.navigationstatus.message.NavigationDistanceOuterClass.NavigationDistance.DistanceUnits.MILES,
+                                    ),
+                            ).setTimeToStepSeconds(25),
+                    ).setCurrentRoad(
+                        aap_protobuf.service.navigationstatus.message.NavigationRoadOuterClass.NavigationRoad
+                            .newBuilder()
+                            .setName("Ram Test Route"),
+                    ).build()
+            val legacyTurn =
+                aap_protobuf.service.navigationstatus.message.NavigationNextTurnEventOuterClass.NavigationNextTurnEvent
+                    .newBuilder()
+                    .setRoad("Main St (TEST)")
+                    .setTurnSide(
+                        aap_protobuf.service.navigationstatus.message.NavigationNextTurnEventOuterClass.NavigationNextTurnEvent.TurnSide.RIGHT,
+                    ).setEvent(
+                        aap_protobuf.service.navigationstatus.message.NavigationNextTurnEventOuterClass.NavigationNextTurnEvent.NextTurnEnum.TURN,
+                    ).build()
+            val legacyDist =
+                aap_protobuf.service.navigationstatus.message.NavigationNextTurnDistanceEventOuterClass.NavigationNextTurnDistanceEvent
+                    .newBuilder()
+                    .setDistanceMeters(320)
+                    .setTimeToTurnSeconds(25)
+                    .setDisplayDistanceE3(200)
+                    .setDisplayDistanceUnit(
+                        aap_protobuf.service.navigationstatus.message.NavigationNextTurnDistanceEventOuterClass.NavigationNextTurnDistanceEvent.DistanceUnits.MILES,
+                    ).build()
+            ch.update(state, pos, legacyTurn, legacyDist, force = true)
+            val msg = "Sent test turn-by-turn: Turn right 0.2 mi -> Main St (wantsImages=${ch.wantsImages})"
+            log("AA: $msg")
+            ClusterProbe.update { it.copy(navStatusActive = true, lastHudAction = msg) }
+            msg
+        }.getOrElse {
+            val err = "HUD test failed: ${it.message}"
+            log("AA: $err")
+            ClusterProbe.update { s -> s.copy(lastHudAction = err) }
+            err
+        }
+    }
+
+    /** Clears the test maneuver and marks cluster navigation inactive. */
+    fun clearTestHud(): String {
+        val ch = navStatus ?: return "No active NavigationStatus channel."
+        ch.status(aap_protobuf.service.navigationstatus.message.NavigationStatusOuterClass.NavigationStatus.NavigationStatusEnum.INACTIVE)
+        val msg = "Sent NavigationStatus=INACTIVE to cluster/HUD"
+        log("AA: $msg")
+        ClusterProbe.update { it.copy(navStatusActive = false, lastHudAction = msg) }
+        return msg
+    }
+
+    /** Probes whether the head unit accepts ACTIVE cluster status & logs advertised cluster video stream info. */
+    fun sendTestClusterMapPing(): String {
+        val probe = ClusterProbe.state.value
+        val ch = navStatus
+        if (ch != null) {
+            runCatching {
+                ch.status(aap_protobuf.service.navigationstatus.message.NavigationStatusOuterClass.NavigationStatus.NavigationStatusEnum.ACTIVE)
+            }
+        }
+        val msg =
+            when {
+                !probe.aaConnected -> "Not connected to Android Auto yet. Connect via AA to inspect the truck's cluster display."
+                probe.clusterVideoAdvertised -> "Cluster video sink FOUND: ${probe.clusterVideoDetail}. Ready for secondary stream wiring."
+                else -> "Truck did NOT advertise a separate cluster video sink (displayType != 0). Only NavigationStatus turn-by-turn HUD is available (${probe.navImageOptions})."
+            }
+        log("AA: CLUSTER PROBE -> $msg")
+        ClusterProbe.update { it.copy(lastHudAction = msg) }
+        return msg
     }
 
     private val audioListener =
@@ -504,24 +725,20 @@ object AndroidAutoController {
         val ctx = app ?: return
         val ch = video ?: return
         endProjection(null)
-        if (SessionController.isStreaming() ||
-            io.github.ezn24.droidcar.carlife.CarLifeController.streaming ||
-            io.github.ezn24.droidcar.iccoa.IccoaController.streaming
-        ) {
+        if (SessionController.isStreaming()) {
             log("AA: another projection runs, not starting Android Auto video")
             return
         }
-        // Android Auto won: the other protocols stop waiting before our displays come up
+        // Android Auto won: stop CarPlay waiting before our displays come up
         SessionController.stopCarPlayForOtherProtocol(ctx, "Android Auto")
-        io.github.ezn24.droidcar.carlife.CarLifeController
-            .stop()
-        io.github.ezn24.droidcar.iccoa.IccoaController
-            .stop()
         val (w, h) = resolution(config.codecResolution)
         val fps = if (config.frameRate == VideoFrameRateType.VIDEO_FPS_60) 60 else 30
-        // The car shows the frame less its margins, centred
-        val marginW = config.widthMargin.coerceIn(0, w - 2)
-        val marginH = config.heightMargin.coerceIn(0, h - 2)
+        // The car shows the frame less its margins + user Ram safe-area override, centred
+        val safe = io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.safeInsets(ctx)
+        val userMarginW = ((safe.left + safe.right) / 100f * w).toInt()
+        val userMarginH = ((safe.top + safe.bottom) / 100f * h).toInt()
+        val marginW = maxOf(config.widthMargin, userMarginW).coerceIn(0, w - 2)
+        val marginH = maxOf(config.heightMargin, userMarginH).coerceIn(0, h - 2)
         val visW = ((w - marginW) / 2) * 2
         val visH = ((h - marginH) / 2) * 2
         val bitrate = (w.toLong() * h * fps / 8).toInt().coerceIn(2_000_000, 12_000_000)
@@ -555,6 +772,8 @@ object AndroidAutoController {
         }
         source = src
         streaming = true
+        ClusterProbe.update { it.copy(aaConnected = true) }
+        io.github.ezn24.droidcar.util.ConnectionStatus.onConnected("Android Auto")
         publishExitToCar(ctx)
         SessionController.projectionScreenStarted(ctx)
         SessionHooks.onConnected(ctx)
@@ -966,12 +1185,18 @@ object AndroidAutoController {
             media = null
             guidance = null
             mic = null
+            navStatus = null
+            ClusterProbe.resetSession()
         }
         if (wasStreaming) {
             io.github.ezn24.droidcar.launcher.VirtualLauncher
                 .setOemBlock(null)
             TouchRouter.reset()
             SessionController.projectionScreenStopped()
+            io.github.ezn24.droidcar.util.ConnectionStatus.onDisconnected(
+                reason = reason ?: "Android Auto stream ended",
+                detail = "AA projection stopped",
+            )
             app?.let { SessionHooks.onDisconnected(it) }
             if (reason != null) log("AA: projection ended - $reason")
         }

@@ -8,9 +8,8 @@ import android.view.Surface
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * H.264 Surface encoder for the non-CarPlay protocols (CarLife, ICCOA). Their head-unit decoders are built for the
- * vendors' phone apps: Baseline profile, Annex B start codes, SPS/PPS as codec config, a key frame every second
- * (FT uses the same shape). [constantBitrate] asks for CBR when the encoder has it (ICCOA's RTP pacing).
+ * H.264 Surface encoder for Android Auto projection. Baseline profile, Annex B start codes, SPS/PPS as codec config,
+ * and a key frame every second. [constantBitrate] asks for CBR when the encoder supports it.
  */
 class ProjectionEncoder(
     private val width: Int,
@@ -69,7 +68,7 @@ class ProjectionEncoder(
         codec = c
         running.set(true)
         log("PROJECTION: encoder ${width}x$height@$fps ${bitrate / 1000} kbps (${c.name})")
-        Thread({ drain(c) }, "carlife-encoder").apply {
+        Thread({ drain(c) }, "projection-encoder").apply {
             isDaemon = true
             start()
         }
@@ -128,17 +127,5 @@ class ProjectionEncoder(
         } catch (t: Throwable) {
             if (running.get()) log("PROJECTION: encoder drain ended: ${t.message}")
         }
-    }
-
-    companion object {
-        /** Baidu's CarLife phone-app bitrates per stream width; head-unit decoders are tuned for them. */
-        fun carLifeBitrateFor(streamWidth: Int): Int =
-            when {
-                streamWidth <= 768 -> 1_150_000
-                streamWidth <= 848 -> 1_280_000
-                streamWidth <= 1024 -> 1_920_000
-                streamWidth <= 1280 -> 2_560_000
-                else -> 3_840_000
-            }
     }
 }

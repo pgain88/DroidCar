@@ -116,7 +116,7 @@ import kotlin.math.sin
 /** The phone home screen: three pages side by side under a floating pill (Morphe MainPagerScaffold). */
 @Composable
 fun PhoneApp(model: PhoneUiModel) {
-    PhoneTheme(pureBlack = model.pureBlack) {
+    PhoneTheme(pureBlack = model.pureBlack, themeMode = model.themeMode) {
         BackHandler(enabled = model.route != null) { model.route = null }
         // A subpage opens over the home pages on the shared Z axis (Morphe: deeper screens grow in, back shrinks out)
         val homeState =
@@ -144,6 +144,7 @@ fun PhoneApp(model: PhoneUiModel) {
                 }
             }
         }
+        ErrorShieldDialog()
     }
 }
 
@@ -510,7 +511,7 @@ private fun HeroCard(model: PhoneUiModel) {
 private fun Modifier.animateContentSizeSpring(): Modifier = this.animateContentSize(Animations.listSpring())
 
 /** Segment labels in [io.github.ezn24.droidcar.launcher.settings.ConnectProtocol] order (product names, not translated). */
-private val PROTOCOL_LABELS = listOf("CarPlay", "CarLife", "CarLink", "Auto")
+private val PROTOCOL_LABELS = listOf("CarPlay", "Auto")
 
 /** Drifting background circles: x, y (fractions), radius (of width), speed, phase. */
 private val BACKGROUND_BLOBS =
@@ -709,6 +710,13 @@ private fun CarPage(
                         stringResource(R.string.aa_cert_desc),
                         model.onAaCertificates,
                     ),
+                    navRow(
+                        R.drawable.ic_menu_display,
+                        "Vehicle Buttons",
+                        "Map steering wheel, volume, mute, voice, and knob shortcuts",
+                    ) {
+                        model.route = VEHICLE_BUTTONS_ROUTE
+                    },
                 ),
             )
         }
@@ -964,8 +972,18 @@ private fun DiagPage(
                     shape = s,
                 )
             }
+            val developer: @Composable (Shape) -> Unit = { s ->
+                SettingsItem(
+                    "Developer & Test Suite",
+                    { model.route = DEVELOPER_ROUTE },
+                    icon = R.drawable.ic_terminal,
+                    subtitle = "Hardware monitor, Ram profiles, audio A/B tests, triggers & error shield",
+                    shape = s,
+                )
+            }
             val rows =
                 listOfNotNull(
+                    developer,
                     screenshot,
                     shell,
                     hidRaw,
@@ -1071,7 +1089,7 @@ internal fun RoundAction(
     val scheme = MaterialTheme.colorScheme
     Box(
         Modifier
-            .size(40.dp)
+            .size(48.dp)
             .pressClickable(CircleShape, onClick = onClick)
             .background(if (primary) scheme.primary else scheme.surfaceContainerHighest, CircleShape),
         contentAlignment = Alignment.Center,
@@ -1153,7 +1171,7 @@ private fun AnimatedBackground(active: Boolean) {
             val y = h * b[1] + w * 0.10f * sin(t * b[3] * 0.8f + b[4])
             val r = w * b[2]
             drawCircle(
-                brush = Brush.radialGradient(listOf(colors[i].copy(alpha = 0.10f), Color.Transparent), center = Offset(x, y), radius = r),
+                brush = Brush.radialGradient(listOf(colors[i].copy(alpha = 0.06f), Color.Transparent), center = Offset(x, y), radius = r),
                 radius = r,
                 center = Offset(x, y),
             )

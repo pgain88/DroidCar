@@ -1,12 +1,14 @@
 package io.github.ezn24.droidcar.carapp
 
-import android.annotation.SuppressLint
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Handler
+import androidx.core.content.ContextCompat
 import android.os.Looper
 import android.util.Log
 import android.widget.Toast
@@ -155,9 +157,13 @@ class CarRuntime(
     private var locationListener: LocationListener? = null
 
     /** Starts feeding [carLocation] from the phone (apps that ask the host for the car's GPS get it). */
-    @SuppressLint("MissingPermission")
     fun startLocation() {
         if (locationListener != null) return
+        val hasFine =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) return
         val lm = context.getSystemService(LocationManager::class.java) ?: return
         val listener = LocationListener { location -> carLocation = location }
         runCatching {

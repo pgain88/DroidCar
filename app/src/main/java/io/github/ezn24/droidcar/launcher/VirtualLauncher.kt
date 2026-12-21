@@ -1776,7 +1776,8 @@ object VirtualLauncher {
         // looks twice as large
         // (2026-10-14 portrait test: root cause of visibly oversized fonts in apps and desktop).
         val appPortraitDensity =
-            (appWidth / LETTERBOX_TARGET_DP * 160f).toInt().coerceIn(160, 640)
+            io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile
+                .portraitAppDensityDpi(context, appWidth, LETTERBOX_TARGET_DP)
         // Map display: created at the full app-area size, dynamically resized between split / fullscreen (see resizeMapDisplay).
         // Tile size = SPLIT draw rectangle; the margin uniformly uses the contract value CARD_MARGIN_PX (do not hard-code numbers again).
         // Prefer the car's fixed preset if set. Preview, displays and touch all use the same map fraction.
@@ -1854,9 +1855,6 @@ object VirtualLauncher {
 
         val composer = DualDisplayComposer(encoderSurface, totalWidth, totalHeight, dockAtBottom, splitVertical)
         composer.hiFullWidth = hiFullWidth
-        composer.flow =
-            io.github.ezn24.droidcar.SessionController.videoSender
-                ?.flow
         composer.targetFps = projectionFps(receiverFps, DisplayPrefs.fps(context))
         // The map / media displays follow this frame rate (they were fixed at 30 Hz and capped the map screen at 30 fps)
         runCatching { svc?.setSlowDisplayRefreshRate(composer.targetFps.toFloat()) }
@@ -2854,12 +2852,7 @@ object VirtualLauncher {
      * 2026-10-21). */
     // ---- App open / close transitions (see DualDisplayComposer.TransitionSpec) ----
 
-    /** Icon that is opening an app right now: package -> rect in stream coordinates (set by the desktop / dock). */
-    @Volatile
-    private var pendingOrigin: Triple<String, android.graphics.RectF, Long>? = null
-
-    /** Where each app of this session was opened from on the desktop, to shrink it back there. */
-    private val desktopOrigins = java.util.concurrent.ConcurrentHashMap<String, android.graphics.RectF>()
+    private val launchOrigins = LaunchOriginTracker()
 
     /** The app shown in the app area (last successful launch); the one that shrinks away on Home. */
     @Volatile
@@ -2870,11 +2863,7 @@ object VirtualLauncher {
         pkg: String,
         iconRect: android.graphics.RectF?,
         fromDesktop: Boolean,
-    ) {
-        if (iconRect == null) return
-        pendingOrigin = Triple(pkg, android.graphics.RectF(iconRect), SystemClock.uptimeMillis())
-        if (fromDesktop) desktopOrigins[pkg] = android.graphics.RectF(iconRect) else desktopOrigins.remove(pkg)
-    }
+    ) = launchOrigins.note(pkg, iconRect, fromDesktop)
 
     /** A view of the desktop (grid display) in stream coordinates, top-left origin. */
     fun gridViewRect(view: android.view.View): android.graphics.RectF? {
@@ -2905,21 +2894,16 @@ object VirtualLauncher {
         )
     }
 
-    private fun takeLaunchOrigin(pkg: String): android.graphics.RectF? {
-        val origin = pendingOrigin?.takeIf { it.first == pkg && SystemClock.uptimeMillis() - it.third < 3_000L }
-        pendingOrigin = null
-        return origin?.second
-    }
+    private fun takeLaunchOrigin(pkg: String): android.graphics.RectF? = launchOrigins.take(pkg)
 
-    /** Icon corner radius in stream pixels for a rect of that size (AppIcons rounds about 22% of the side). */
-    private fun iconRadiusOf(rect: android.graphics.RectF?) = rect?.let { minOf(it.width(), it.height()) * 0.22f } ?: 0f
+    private fun iconRadiusOf(rect: android.graphics.RectF?) = launchOrigins.iconRadiusOf(rect)
 
     private fun prepareClose() {
         val pkg = frontPackage ?: return
         // Already on the desktop / dashboard (also the full-screen map, drawn over it): nothing to close
         if (appAreaDisplay == gridDisplayId || mapFullscreen) return
         val rect =
-            (if (!dashboardMode) desktopOrigins[pkg] else null)
+            (if (!dashboardMode) launchOrigins.desktopRect(pkg) else null)
                 ?: DockActivity.iconRect(pkg)
         composer?.prepareTransition(DualDisplayComposer.TransitionSpec(opening = false, rect = rect, iconRadius = iconRadiusOf(rect)))
     }

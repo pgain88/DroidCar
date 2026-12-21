@@ -69,32 +69,22 @@ class VideoSender(
      * mode is always H.264.
      */
     hevc: Boolean = false,
-    /**
-     * Send HEVC exactly as an iPhone does ([HevcConfig.sampleEntryBody], slices-only frames, marked opening frame, config
-     * again with every requested key frame), with this visible part of the stream in the config header. Only for head units
-     * known to need it; null = the usual form.
-     */
-    private val iphoneHevcView: io.github.ezn24.droidcar.airplay.VisibleArea.Rect? = null,
-    private val receiverModel: String? = null,
-    private val bmwMgu35: Boolean = false,
     private val publishFrame: () -> Unit = {},
     /**
      * Run once, right before the first bytes on the data port, when the first key frame is ready or after
      * [FIRST_FRAME_WAIT_MS] (the receiver gives up about 2 s after the screen SETUP). Null = nothing to wait for.
      */
     private val beforeFirstFrame: (() -> Unit)? = null,
-    chairPlay: Boolean = false,
 ) {
     /** HEVC actually in use (becomes false when the encoder is unavailable and we fall back to H.264). */
     @Volatile
-    private var useHevc = (hevc || iphoneHevcView != null) && !AdapterMode.active
+    private var useHevc = hevc && !AdapterMode.active
 
     private val width: Int = (width / 2) * 2
     private val height: Int = (height / 2) * 2
     private var socket: Socket? = null
     private var encoder: MediaCodec? = null
     private var inputSurface: Surface? = null
-    internal val flow = if (chairPlay) ChairPlayFlow() else null
     private val running = AtomicBoolean(false)
     private val startLock = Any()
 
@@ -120,17 +110,8 @@ class VideoSender(
     /** Wireless-adapter session (decided per connection before the sender is built). */
     private val adapterMode = AdapterMode.active
 
-    /** The iPhone's HEVC form is in use (off again if the encoder fell back to H.264). */
-    private val iphoneHevc: Boolean get() = iphoneHevcView != null && useHevc
-
-    /** Key-frame requests resend VideoConfig in front of the new IDR. */
-    private val vwModel = RePrimeGate.needsVwConfig(receiverModel, false)
     internal val avc: Boolean get() = !useHevc
-    private val vwAvc: Boolean get() = vwModel && avc
-    private val resendsConfig: Boolean get() = adapterMode || iphoneHevc || vwAvc
-
-    /** The next frame is the first one after a VideoConfig (marked in its header in the iPhone form). */
-    private var openingFrame = false
+    private val resendsConfig: Boolean get() = adapterMode
 
     /** [resendsConfig]: holds old-GOP frames until the re-prime IDR (see [reprime]). */
     private val rePrimeGate = RePrimeGate()
@@ -324,7 +305,6 @@ class VideoSender(
     @Volatile
     private var stopRequested = false
 
-    private var mguRefreshRequested = false
 
     fun stop() {
         stopRequested = true
@@ -377,7 +357,6 @@ class VideoSender(
             val params = android.os.Bundle()
             params.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
             codec.setParameters(params)
-            if (vwAvc) publishFrame()
             log("VIDEO: re-prime requested ($reason) - next frames start at a fresh IDR after VideoConfig")
             true
         } catch (error: Exception) {
@@ -393,7 +372,7 @@ class VideoSender(
         // Buffered wrapper: the 128B header and the frame body go out as one send (they used to be two TCP segments under tcpNoDelay);
         // every frame ends with a flush anyway, so no extra latency is added
         val raw = socket?.getOutputStream() ?: return
-        val output = java.io.BufferedOutputStream(flow?.monitor(raw, log) ?: raw, 64 * 1024)
+        val output = java.io.BufferedOutputStream(raw, 64 * 1024)
         val bufferInfo = MediaCodec.BufferInfo()
         try {
             while (running.get()) {
@@ -626,23 +605,15 @@ class VideoSender(
             log("VIDEO: HEVC csd lacks VPS/SPS/PPS (${nalUnits.size} NALs), skipping config")
             return
         }
-        val view = iphoneHevcView
-        val body = if (view != null) HevcConfig.sampleEntryBody(record, width, height) else HevcConfig.configBody(record)
-        val header =
-            if (view != null) {
-                buildIphoneHevcConfigHeader(body.size, width, height, view).also { writeNtpNow(it) }
-            } else {
-                buildVideoConfigHeader(body.size, width, height, hevc = true)
-            }
+        val body = HevcConfig.configBody(record)
+        val header = buildVideoConfigHeader(body.size, width, height, hevc = true)
         output.write(header)
         output.write(body)
         output.flush()
         configSent = true
         framesDroppedBeforeConfig = 0
-        openingFrame = true
-        if (view != null) lastConfigMessage = header + body
         log(
-            "VIDEO: OK VideoConfig(HEVC${if (view != null) ", iPhone form, visible $view" else ""}) sent " +
+            "VIDEO: OK VideoConfig(HEVC) sent " +
                 "hvcC=${record.size}B (VPS ${vps.size}B/SPS ${sps.size}B/PPS ${pps.size}B, " +
                 "profile=${record[1].toInt() and 0x1F} level=${record[12].toInt() and 0xFF} " +
                 "flags=0x%02x ${width}x$height)".format(header[6].toInt() and 0xFF),
@@ -669,12 +640,10 @@ class VideoSender(
         fun payload(): ByteArray? {
             val bytes = ByteArray(size)
             buffer.get(bytes)
-            return annexBToLengthPrefixed(bytes, patchH264Level = !useHevc, hevcSlicesOnly = iphoneHevc)
+            return annexBToLengthPrefixed(bytes, patchH264Level = !useHevc)
         }
 
-        // VW4211 needs a real IDR. Preserve the original early-drop path for all other receivers.
-        val inspected = if (vwAvc) payload() ?: return else null
-        val syncFrame = if (inspected != null) VwAvc.containsIdr(inspected) else keyFrame
+        val syncFrame = keyFrame
         if (resendsConfig && rePrimeGate.pending) {
             when (rePrimeGate.onFrame(syncFrame, android.os.SystemClock.uptimeMillis())) {
                 RePrimeGate.Decision.SEND -> Unit
@@ -686,10 +655,8 @@ class VideoSender(
                 RePrimeGate.Decision.SEND_WITH_CONFIG_TIMEOUT,
                 -> {
                     lastConfigMessage?.let { message ->
-                        if (iphoneHevc) writeNtpNow(message)
                         output.write(message)
                         output.flush()
-                        openingFrame = true
                     }
                     log(
                         "VIDEO: re-prime: VideoConfig resent before " +
@@ -700,7 +667,7 @@ class VideoSender(
                 }
             }
         }
-        val plain = inspected ?: payload() ?: return
+        val plain = payload() ?: return
 
         // Encryption mode is chosen by the session's et (catplay ScreenFrameCodec):
         //  - ChaCha: header is the AAD, body length includes the 16B tag;
@@ -713,10 +680,6 @@ class VideoSender(
                 OP_FRAME,
                 if (frameCipher is StreamFrameCipher.ChaCha) plain.size + TAG_SIZE else plain.size,
             )
-        if (openingFrame) {
-            openingFrame = false
-            if (iphoneHevc) header[5] = OPENING_FRAME
-        }
         val sealed =
             when (val cipher = frameCipher) {
                 is StreamFrameCipher.ChaCha ->
@@ -737,14 +700,6 @@ class VideoSender(
         framesSinceKeepAlive++
         bytesSinceKeepAlive += plain.size.toLong()
         if (syncFrame) keyFramesSent++
-        // Both MGU traces had only a 285-byte startup IDR. Refresh once after substantial UI data arrives.
-        if (bmwMgu35 && !useHevc && !mguRefreshRequested && keyFramesSent == 1L && !keyFrame && plain.size >= 4096) {
-            mguRefreshRequested = true
-            log("VIDEO: BMW MGU-35-P content refresh after frame $framesSent requested=${requestKeyFrame()}")
-        }
-        if (syncFrame && vwAvc && keyFramesSent <= 12) {
-            log("VIDEO: VW4211 H.264 key frame #$keyFramesSent sent (frame=$framesSent bytes=${plain.size})")
-        }
         // Log throttling: every I-frame used to log a line (1 line/s, and logging was a synchronous disk write).
         // Now only the first few frames, once every 150 frames and once every 20 I-frames (enough to see bitrate and I-frame size).
         if (framesSent <= 3 || framesSent % 150 == 0L || (syncFrame && keyFramesSent % 20 == 1L)) {
@@ -847,9 +802,6 @@ class VideoSender(
         /** HEVC flag at VideoConfig header offset 6 (the CarPlayStation receiver recognizes H.265 by this bit). */
         private const val SCREEN_FLAG_HEVC = 0x08
 
-        /** Header offset 5 of the first frame after a VideoConfig, as the iPhone marks it. */
-        private const val OPENING_FRAME: Byte = 0x10
-
         /** Offset of VideoConfig header `params[1]`: 8 + 1x8, two f32 LE = width, height. */
         private const val CONFIG_WIDTH_HEIGHT_OFFSET = 16
 
@@ -931,30 +883,6 @@ class VideoSender(
             return header
         }
 
-        /**
-         * VideoConfig header in the iPhone's HEVC form: flags 1e 01, and the visible part of the stream twice (params 3 / 4
-         * and 5 / 6: origin, size). The time (param 0) is written when it is sent.
-         */
-        internal fun buildIphoneHevcConfigHeader(
-            bodySize: Int,
-            width: Int,
-            height: Int,
-            view: io.github.ezn24.droidcar.airplay.VisibleArea.Rect,
-        ): ByteArray {
-            val header = buildVideoConfigHeader(bodySize, width, height, hevc = true)
-            header[6] = 0x1E
-            header[7] = 0x01
-            for (param in VIEW_PARAMS) {
-                writeLittleEndianFloat(header, 8 + 8 * param, view.left.toFloat())
-                writeLittleEndianFloat(header, 8 + 8 * param + 4, view.top.toFloat())
-                writeLittleEndianFloat(header, 8 + 8 * (param + 1), view.width.toFloat())
-                writeLittleEndianFloat(header, 8 + 8 * (param + 1) + 4, view.height.toFloat())
-            }
-            return header
-        }
-
-        private val VIEW_PARAMS = intArrayOf(3, 5)
-
         private fun writeLittleEndianFloat(
             target: ByteArray,
             offset: Int,
@@ -1024,8 +952,6 @@ private const val TARGET_LEVEL_IDC = 40
 internal fun annexBToLengthPrefixed(
     bytes: ByteArray,
     patchH264Level: Boolean = true,
-    /** Leave out everything but coded slices (HEVC NAL types from 32 on: parameter sets, AUD, SEI). */
-    hevcSlicesOnly: Boolean = false,
 ): ByteArray? {
     if (bytes.isEmpty()) return null
     // Record each NAL's [body start, body end)
@@ -1054,7 +980,6 @@ internal fun annexBToLengthPrefixed(
     } else if (bytes.size > pendingStart) {
         bodies += (pendingStart.toLong() shl 32) or bytes.size.toLong()
     }
-    if (hevcSlicesOnly) bodies.removeAll { HevcConfig.nalType(bytes[(it ushr 32).toInt()]) >= HevcConfig.NAL_VPS }
     if (bodies.isEmpty()) return null
     var total = 0
     for (b in bodies) total += 4 + ((b and 0xFFFFFFFFL) - (b ushr 32)).toInt()

@@ -204,9 +204,6 @@ class Iap2SenderSessionTest {
     @Test
     fun fullDeclarationsWithoutOldProtocolSkipWifiRequest() = verifyDirectAvailability(MockAccessory.Shape.BMW_ID9)
 
-    @Test
-    fun cfMotoFa85UsesAvailabilityDespiteSparseLists() = verifyDirectAvailability(MockAccessory.Shape.CFMOTO_FA85)
-
     private fun verifyDirectAvailability(shape: MockAccessory.Shape) {
         val pair = InMemoryStreamPair()
         val phoneChannel = Iap2LinkChannel(pair.sideA, name = "phone")

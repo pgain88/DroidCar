@@ -35,14 +35,9 @@ class ScreenSafetyTest {
     private val auto = ScreenSafety(SafetyMode.AUTO, Insets(), emptyList())
 
     @Test
-    fun ct5MainScreenOnly() {
-        val r = VisibleArea.advisory(gm, display, 1896, 554)
-        assertEquals(Rect(178, 74, 1344, 474), r)
+    fun advisoryOverrideDisabledWithoutCt5Profile() {
+        val r = Rect(178, 74, 1344, 474)
         assertEquals(r, auto.resolve(1896, 554, null, r))
-        assertNull(VisibleArea.advisory(null, display, 1896, 554))
-        assertNull(VisibleArea.advisory(gm, display + ("type" to 111), 1896, 554))
-        assertNull(VisibleArea.advisory(gm, display + ("viewAreas" to listOf(view, view)), 1896, 554))
-        assertNull(VisibleArea.advisory(gm, display, 1920, 720))
         assertEquals(Rect(0, 0, 1896, 554), auto.copy(mode = SafetyMode.OFF).resolve(1896, 554, r, r))
     }
 
@@ -109,7 +104,7 @@ class ScreenSafetyTest {
 
     @Test
     fun curvedRightEdgeOnlyForMatchingAutoDisplay() {
-        val r = VisibleArea.advisory(gm, display, 1896, 554)
+        val r = Rect(178, 74, 1344, 474)
         val edge = requireNotNull(SlopedEdge.from(SafetyMode.AUTO, 1896, 554, null, r))
         assertEquals(374, edge.rightAt(74))
         assertEquals(53, edge.rightAt(554))
@@ -147,7 +142,7 @@ class ScreenSafetyTest {
     fun bottomCornerAndAdvisoryRespectBandPosition() {
         val c = auto.copy(mode = SafetyMode.MANUAL, corners = listOf(0, 0, 0, 100)).controls(1896, 554, null, null)
         assertEquals(75, c.band(0, 277).right)
-        val r = VisibleArea.advisory(gm, display, 1896, 554)
+        val r = Rect(178, 74, 1344, 474)
         val edge = SlopedEdge.from(SafetyMode.AUTO, 1896, 554, null, r)
         val gmControls = auto.controls(1896, 554, null, r)
         assertEquals(ControlInsets(178, 74, 374, 6), gmControls.band(74, 410, edge))

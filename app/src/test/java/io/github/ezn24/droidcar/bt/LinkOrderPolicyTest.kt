@@ -55,39 +55,6 @@ class LinkOrderPolicyTest {
     }
 
     @Test
-    fun cfMotoUsesOnlyTheBikePrefix() {
-        assertTrue(LinkOrderPolicy.isCfMoto("CFMOTO-az8i9Y"))
-        assertTrue(LinkOrderPolicy.isCfMoto("cfmoto-123"))
-        assertFalse(LinkOrderPolicy.isCfMoto("Other-CFMOTO-123"))
-        assertFalse(LinkOrderPolicy.isCfMoto(null))
-    }
-
-    @Test
-    fun cfMotoNeverRestartsOrDropsProfilesEvenWithOldHistory() {
-        stored[car] = LinkOrder.PHONE_FIRST
-        val p = policy()
-        time += 90_000
-        assertEquals(Step.Wait, p.nextCfMoto(car))
-        p.linkUp(car)
-        time += 7_999
-        assertEquals(Step.Wait, p.nextCfMoto(car))
-        p.carCalled(car)
-        p.hungUp(car, 124, 0, weSpokeFirst = false)
-        time += 7_999
-        assertEquals(Step.Wait, p.nextCfMoto(car))
-        time++
-        assertEquals(silentCaller, p.nextCfMoto(car))
-        p.fails()
-        time += 90_000
-        assertEquals(Step.Wait, p.nextCfMoto(car))
-        p.linkDown(car)
-        p.linkUp(car)
-        assertEquals(Step.Wait, p.nextCfMoto(car))
-        time += 8_000
-        assertEquals(silentCaller, p.nextCfMoto(car))
-    }
-
-    @Test
     fun heyincarCanDialAfterThePassiveWindowWithoutRepublishing() {
         for (name in listOf("Auto_Link-D34D", "Heyincar+", "smartBox", "Carlinkit", null)) {
             val p = policy()
@@ -269,16 +236,6 @@ class LinkOrderPolicyTest {
         p.linkUp(car)
         time += 60_000
         assertEquals(Step.Wait, p.step())
-    }
-
-    @Test
-    fun bmwHeadUnitsAreNotDialledUntilTheyWorked() {
-        assertTrue(LinkOrderPolicy.waitsForItsCall("BMW 83166", LinkOrder.UNKNOWN))
-        assertTrue(LinkOrderPolicy.waitsForItsCall("bmw95238", LinkOrder.CAR_FIRST))
-        assertFalse("our call worked there", LinkOrderPolicy.waitsForItsCall("BMW 83166", LinkOrder.PHONE_FIRST))
-        assertFalse(LinkOrderPolicy.waitsForItsCall("CADILLAC_4911", LinkOrder.UNKNOWN))
-        assertFalse(LinkOrderPolicy.waitsForItsCall("My BMW key", LinkOrder.UNKNOWN))
-        assertFalse(LinkOrderPolicy.waitsForItsCall(null, LinkOrder.UNKNOWN))
     }
 
     @Test

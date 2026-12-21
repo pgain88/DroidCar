@@ -136,11 +136,9 @@ object BinaryPlist {
                 }
 
                 is Map<*, *> -> {
-                    @Suppress("UNCHECKED_CAST")
-                    val map = value as Map<String, Any?>
-                    val keyRefs = map.keys.map { encodeObject(it, objects, total) }
-                    val valueRefs = map.values.map { encodeObject(it, objects, total) }
-                    withLength(0xD0, refsToBytes(keyRefs + valueRefs, total), map.size)
+                    val keyRefs = value.keys.map { encodeObject(it, objects, total) }
+                    val valueRefs = value.values.map { encodeObject(it, objects, total) }
+                    withLength(0xD0, refsToBytes(keyRefs + valueRefs, total), value.size)
                 }
 
                 else -> throw IllegalArgumentException("unsupported plist type ${value.javaClass.simpleName}")

@@ -8,7 +8,6 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.SystemClock
 import io.github.ezn24.droidcar.bt.AdapterMode
-import io.github.ezn24.droidcar.bt.CfMotoPolicy
 import io.github.ezn24.droidcar.bt.LinkOrderPolicy
 import io.github.ezn24.droidcar.util.Bg
 import java.util.concurrent.CountDownLatch
@@ -176,9 +175,7 @@ class WifiCarPlayConnector(
             NetworkRequest
                 .Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .apply {
-                    if (LinkOrderPolicy.isCfMoto(ssid)) removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                }.setNetworkSpecifier(specifier)
+                .setNetworkSpecifier(specifier)
                 .build()
         // Wait pacing is designed around the "head unit window" (Audi 3315 real-car log ruling, 2026-10-23): after 0x4301 the
         // head unit tears BT down at ~15s and closes the AirPlay service window at ~21s (late arrival = ECONNREFUSED, and a healthy BT
@@ -262,7 +259,6 @@ class WifiCarPlayConnector(
                 private var candidate: Network? = null
 
                 override fun onAvailable(network: Network) {
-                    if (LinkOrderPolicy.isCfMoto(ssid) && callback.get() !== this) return
                     candidate = network
                     if (!requireReady) bind(network)
                 }
@@ -272,8 +268,6 @@ class WifiCarPlayConnector(
                     linkProperties: android.net.LinkProperties,
                 ) {
                     if (!requireReady || candidate != network || callback.get() !== this || result.get() == network) return
-                    if (!CfMotoPolicy.usableLink(linkProperties.interfaceName, linkProperties.linkAddresses.map { it.address })) return
-                    log("CFMOTO: network=$network ready interface=${linkProperties.interfaceName}")
                     bind(network)
                 }
 
@@ -311,9 +305,8 @@ class WifiCarPlayConnector(
 
                 override fun onLost(network: Network) {
                     if (requireReady && candidate == network) {
-                        log("CFMOTO: scoped network lost network=$network")
                         candidate = null
-                        CfMotoPolicy.claimLostNetwork(result, network)
+                        claimLostNetwork(result, network)
                     }
                     val lost =
                         synchronized(bikeBindLock) {
@@ -426,7 +419,6 @@ class WifiCarPlayConnector(
         val newCallback =
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    if (LinkOrderPolicy.isCfMoto(ssidHint) && callback.get() !== this) return
                     boundNetwork.set(network)
                     val bound = connectivityManager.bindProcessToNetwork(network)
                     log("WiFi: bound current WiFi network $network bindProcessToNetwork=$bound")
@@ -485,16 +477,20 @@ class WifiCarPlayConnector(
         log("WiFi: adapter link dhcpServer=${dhcp ?: "none"} defaultGateway=${gateway ?: "none (router-less, expected)"}")
     }
 
+    /** Android may parcel the same Network into distinct objects for onAvailable and onLost. */
+    private fun <T : Any> claimLostNetwork(
+        bound: AtomicReference<T?>,
+        lost: T,
+    ): Boolean {
+        val current = bound.get() ?: return false
+        return current == lost && bound.compareAndSet(current, null)
+    }
+
     private fun claimLoss(
         ssid: String?,
         network: Network,
         owner: ConnectivityManager.NetworkCallback,
-    ): Boolean {
-        if (!LinkOrderPolicy.isCfMoto(ssid)) return boundNetwork.compareAndSet(network, null)
-        val claimed = callback.get() === owner && CfMotoPolicy.claimLostNetwork(boundNetwork, network)
-        log("CFMOTO: onLost network=$network current=${boundNetwork.get()} claimed=$claimed")
-        return claimed
-    }
+    ): Boolean = callback.get() === owner && claimLostNetwork(boundNetwork, network)
 
     fun release() {
         val retiring =

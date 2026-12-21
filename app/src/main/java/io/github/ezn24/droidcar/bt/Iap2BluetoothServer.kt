@@ -76,9 +76,6 @@ class Iap2BluetoothServer(
 
     private var serverSocket: AtomicReference<BluetoothServerSocket?> = AtomicReference(null)
     private val markerSocket: AtomicReference<BluetoothServerSocket?> = AtomicReference(null)
-
-    @Volatile
-    private var cfMotoServices = false
     private val secondSocket: AtomicReference<BluetoothServerSocket?> = AtomicReference(null)
     private val linkOrder by lazy { LinkOrders.of(context) }
 
@@ -104,12 +101,7 @@ class Iap2BluetoothServer(
             PackageManager.PERMISSION_GRANTED
 
     // Pairing can start the listener before the rider chooses a target.
-    @Synchronized
-    fun refreshTarget() {
-        if (!running || !hasPermission() || cfMotoServices == LinkOrderPolicy.isCfMoto(targetProvider()?.name)) return
-        val adapter = context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter ?: return
-        publishSecondService(adapter)
-    }
+    fun refreshTarget() = Unit
 
     fun start(): Boolean {
         val wantedName = SDP_NAME
@@ -206,12 +198,6 @@ class Iap2BluetoothServer(
     private fun publishSecondService(adapter: android.bluetooth.BluetoothAdapter) {
         secondSocket.getAndSet(null)?.let { runCatching { it.close() } }
         if (AdapterMode.active) return
-        cfMotoServices = LinkOrderPolicy.isCfMoto(targetProvider()?.name)
-        if (cfMotoServices) {
-            log("LINK: CFMOTO compatibility - Wireless iAP and CarPlay only, no automatic Bluetooth restart")
-            return
-        }
-        // slipstream reaches the CFMOTO with the other two only: a car that calls by itself sees the same as there
         if (targetProvider()?.let { linkOrder.order(it.address) } == LinkOrder.CAR_FIRST) return
         val listener =
             try {
@@ -336,8 +322,7 @@ class Iap2BluetoothServer(
             io.github.ezn24.droidcar.cars.KnownCars
                 .selectCar(context, peerAddress, peerName)
         }
-        val cfMoto = LinkOrderPolicy.isCfMoto(peerName) || LinkOrderPolicy.isCfMoto(target?.name)
-        Thread({ runSession(socket, peerAddress, cfMoto) }, "iap2-bt-session").apply {
+        Thread({ runSession(socket, peerAddress) }, "iap2-bt-session").apply {
             isDaemon = true
             start()
         }
@@ -346,11 +331,10 @@ class Iap2BluetoothServer(
     private fun runSession(
         socket: BluetoothSocket,
         address: String?,
-        cfMoto: Boolean,
     ) {
         val openedAt = android.os.SystemClock.elapsedRealtime()
         val listenMillis =
-            when (if (cfMoto) LinkOrder.CAR_FIRST else address?.let { linkOrder.order(it) }) {
+            when (address?.let { linkOrder.order(it) }) {
                 LinkOrder.CAR_FIRST, LinkOrder.PHONE_DIALS -> LinkOrderPolicy.LISTEN_CAR_FIRST_MILLIS
                 LinkOrder.UNKNOWN -> LinkOrderPolicy.LISTEN_UNKNOWN_MILLIS
                 else -> 0L

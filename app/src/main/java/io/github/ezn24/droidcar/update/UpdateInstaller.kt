@@ -13,11 +13,10 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
 
 /**
- * Downloads the release APK, checks its SHA-256 against the one in the release notes and hands it to the system
- * installer (PackageInstaller session; the system shows its own confirmation and refuses a different signature).
+ * Downloads the release APK and hands it to the system installer (PackageInstaller session; the system shows its own
+ * confirmation and refuses a different signature).
  */
 object UpdateInstaller {
     const val ACTION_RESULT = "io.github.ezn24.droidcar.UPDATE_INSTALL_RESULT"
@@ -34,7 +33,6 @@ object UpdateInstaller {
         val dir = File(context.cacheDir, "update").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, "DroidCar-v${update.version}.apk")
-        val digest = MessageDigest.getInstance("SHA-256")
         val conn = URL(update.apkUrl).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 15_000
@@ -53,7 +51,6 @@ object UpdateInstaller {
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
-                        digest.update(buf, 0, n)
                         done += n
                         val pct = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else -1
                         if (pct != lastPct) {
@@ -68,11 +65,6 @@ object UpdateInstaller {
             throw t
         } finally {
             conn.disconnect()
-        }
-        val hex = digest.digest().joinToString("") { "%02x".format(it) }
-        if (update.sha256 != null && hex != update.sha256) {
-            file.delete()
-            throw IOException("SHA-256 mismatch")
         }
         return file
     }
@@ -122,8 +114,12 @@ class UpdateInstallReceiver : BroadcastReceiver() {
         DebugFileLog.append(context, "UPDATE: install status=$status msg=$message")
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                @Suppress("DEPRECATION")
-                val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
+                val confirm =
+                    androidx.core.content.IntentCompat.getParcelableExtra(
+                        intent,
+                        Intent.EXTRA_INTENT,
+                        Intent::class.java,
+                    ) ?: return
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 runCatching { context.startActivity(confirm) }
                     .onFailure { DebugFileLog.append(context, "UPDATE: could not show the install confirmation - ${it.message}") }

@@ -52,10 +52,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.ezn24.droidcar.R
 
-/** Hairline of a card: the outline at low alpha, so cards hold apart from a black background too. */
+/** Subtle hairline border separating tonal cards cleanly across light, dark, and OLED black surfaces. */
 @Composable
 fun cardBorder(): BorderStroke =
-    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDarkTheme()) 0.5f else 0.7f))
+    BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDarkTheme()) 0.35f else 0.55f))
 
 /** Base card: [cardFill] surface, outlined, clickable with Morphe's press answer when [onClick] is set. */
 @Composable

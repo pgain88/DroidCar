@@ -62,9 +62,6 @@ class AudioSender(
      * is sent every [SYNC_INTERVAL_MILLIS] to establish the RTP<->NTP anchor; 0 = car gave none (old cars), audio only.
      */
     private val controlPort: Int = 0,
-    private val guardVwCapture: Boolean = false,
-    private val onUnderrun: (() -> Unit)? = null,
-    private val entryEvoClock: Boolean = false,
 ) {
     companion object {
         const val CHANNELS = 2
@@ -190,8 +187,6 @@ class AudioSender(
         java.util.concurrent.atomic
             .AtomicLong(0)
 
-    @Volatile
-    private var promoteCapture = false
     private var silenceFilledPackets = 0
     private var queueDroppedPackets = 0
     private var resyncCount = 0
@@ -598,8 +593,6 @@ class AudioSender(
         val worker =
             Thread(
                 {
-                    val clock = if (entryEvoClock) EntryEvoClock(sampleRate) else null
-                    if (clock != null) log("AUDIO: EntryEVO paced RTP sync at ${sampleRate}Hz")
                     var syncSequence = 0
                     var first = true
                     // The first send error ends the loop on purpose. Upstream tried retrying every second (and
@@ -611,14 +604,9 @@ class AudioSender(
                             val next = timestamp
                             val current = (next - samplesPerPacket).coerceAtLeast(0L)
                             val anchorNanos =
-                                if (clock != null) {
-                                    val paced = paceAnchorNanosOf(next, lastSentTs, lastSentNanos, sampleRate)
-                                    clock.anchor(next, paced ?: System.nanoTime())
-                                } else {
-                                    captureTimeOf(next)
-                                        ?: paceAnchorNanosOf(next, lastSentTs, lastSentNanos, sampleRate)
-                                        ?: System.nanoTime()
-                                }
+                                captureTimeOf(next)
+                                    ?: paceAnchorNanosOf(next, lastSentTs, lastSentNanos, sampleRate)
+                                    ?: System.nanoTime()
                             val ntp = TimingServer.ntpFromNanos(anchorNanos)
                             val packet = AudioSyncPacket.build(syncSequence, current, next, ntp, first)
                             client.send(DatagramPacket(packet, packet.size))
@@ -627,8 +615,7 @@ class AudioSender(
                                 first = false
                                 val lagMs = (System.nanoTime() - anchorNanos) / 1_000_000
                                 log(
-                                    "AUDIO: first sync packet sent (X bit=1) ts=$current->$next, anchor = " +
-                                        "${if (clock == null) "capture time" else "paced RTP"} " +
+                                    "AUDIO: first sync packet sent (X bit=1) ts=$current->$next, anchor = capture time " +
                                         "(${lagMs}ms ago) - if the car is still silent it is not waiting on this anchor",
                                 )
                             }
@@ -797,17 +784,6 @@ class AudioSender(
                         }
                     }
                     captureFedFrames.incrementAndGet()
-                    if (promoteCapture && !promoted) {
-                        promoted = true
-                        val applied =
-                            runCatching {
-                                val pid = android.os.Process.myTid()
-                                if (android.os.Process.getThreadPriority(pid) > android.os.Process.THREAD_PRIORITY_AUDIO) {
-                                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
-                                }
-                            }.isSuccess
-                        log("AUDIO: VW3260 repeated capture underruns, audio thread priority applied=$applied")
-                    }
                 }
             }
         } catch (error: Throwable) {
@@ -922,12 +898,7 @@ class AudioSender(
             if (calibStartNanos > 0 && after - calibStartNanos >= TICK_CALIB_WINDOW_NANOS) {
                 val fedNow = captureFedFrames.get()
                 val fed = fedNow - calibFedFrames
-                if ((guardVwCapture || onUnderrun != null) && !promoteCapture) {
-                    if (VwCaptureGuard.starved(fed, silenceFilledPackets - lastSilenceCount)) {
-                        if (guardVwCapture) promoteCapture = true else onUnderrun?.invoke()
-                    }
-                    lastSilenceCount = silenceFilledPackets
-                }
+                lastSilenceCount = silenceFilledPackets
                 if (fed > 0) {
                     val lo = tickNanos * (100 - TICK_ADJUST_PERCENT_MAX) / 100
                     val hi = tickNanos * (100 + TICK_ADJUST_PERCENT_MAX) / 100

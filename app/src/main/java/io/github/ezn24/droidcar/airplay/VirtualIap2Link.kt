@@ -49,8 +49,6 @@ class VirtualIap2Link(
     private val mfiContext: Context? = null,
     /** Clock (injectable in unit tests). */
     private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val bmwMgu35: Boolean = false,
-    private val bluetoothSessionUuid: String? = null,
     /** Keep the link up and answer nothing on it (`HeadUnitProfile.tunnelLinkOnly`). */
     private val linkOnly: () -> Boolean = { false },
 ) {
@@ -64,7 +62,7 @@ class VirtualIap2Link(
             "$state $phase authStage=$mib3AuthStage identified=${mib3Identified || tunnelIdentified}"
         }
 
-    private val engine = Iap2LinkEngine(mguWifi = bmwMgu35)
+    private val engine = Iap2LinkEngine()
     private val parser = Iap2Csm.Parser()
     private var frameCount = 0
     private var eaCount = 0
@@ -183,24 +181,9 @@ class VirtualIap2Link(
     /** Markers since the control session completed, and how often the link was built again for them. */
     private var markersAfterSession = 0
     private var sessionRestarts = 0
-    private var mguDetectAt: Long? = null
-    private var mguCertificateRestarted = false
     private var lastSessionMarkerAtMs = 0L
 
     init {
-        if (bmwMgu35) {
-            var remaining = 48
-
-            fun trace(direction: String): (Int, Int, Int, Int, Int) -> Unit =
-                { ctl, seq, ack, session, length ->
-                    if (remaining > 0) {
-                        remaining--
-                        log("MGU-WIFI: $direction ctl=$ctl seq=$seq ack=$ack session=$session len=$length")
-                    }
-                }
-            engine.onFrameReceived = trace("rx")
-            engine.onFrameSent = trace("queued")
-        }
         engine.onEaData = { bytes -> handleEaData(bytes) }
         engine.onFileTransferData = { bytes -> CarNowPlaying.post { artworkTransfer.onDatagram(bytes) } }
         engine.onSynchronizationEchoSent = { pendingEchoFlush = true }
@@ -250,8 +233,6 @@ class VirtualIap2Link(
             if (mib3Armed) return
             mib3Armed = true
             if (detect != TunnelPolicy.Detect.AT_ONCE) {
-                // [drainLocked] sends the marker later, or the car's own one is answered (onCarBytes)
-                if (detect == TunnelPolicy.Detect.IF_SILENT) detectAtMs = nowMillis() + TunnelPolicy.FALLBACK_MILLIS
                 return
             }
             engaged = true
@@ -349,20 +330,6 @@ class VirtualIap2Link(
         return restartIdentificationLocked(now)
     }
 
-    // MGU-35-P: after 1D02/AA00 the car can return to DETECT every second without ever
-    // sending AA01. This happens before either the challenge or completed-session recovery.
-    private fun restartMguBeforeCertificateLocked(): Boolean {
-        if (closed || mguCertificateRestarted || mib3AuthStage !in 1..2 || engine.state != Iap2LinkEngine.State.NORMAL) return false
-        val now = nowMillis()
-        val previous = mguDetectAt
-        mguDetectAt = now
-        if (previous == null || now - previous !in 500L..SESSION_MARKER_GAP_MILLIS) return false
-        mguCertificateRestarted = true
-        mguDetectAt = null
-        log("IAPLINK: BMW MGU-35-P repeated DETECT before AA01 (stage=$mib3AuthStage), retrying once with direct certificate request")
-        return restartIdentificationLocked(now)
-    }
-
     private fun restartIdentificationLocked(now: Long): Boolean {
         markersAfterSession = 0
         mfiFinished = false
@@ -394,13 +361,8 @@ class VirtualIap2Link(
                     bytes[1] == 0x55.toByte()
             val detect = bytes.contentEquals(Iap2LinkEngine.MARKER)
             diagnostics.receive(detect)
-            if (bmwMgu35 && !detect) mguDetectAt = null
             if (isMarker && tunnelWriter() == null) {
                 if (mib3Armed) {
-                    if (bmwMgu35 && detect && mib3AuthStage in 1..2) {
-                        restartMguBeforeCertificateLocked()
-                        return
-                    }
                     if (restartAfterChallengeLocked()) return
                     if (restartAfterSessionLocked()) return
                     if (!engaged) {
@@ -604,11 +566,6 @@ class VirtualIap2Link(
         }
         mfiPosition += 1
         if (mfiPosition >= mfiOrder.size) {
-            if (bmwMgu35) {
-                mfiCurrentLength = 0
-                log("IAPLINK: BMW MGU-35-P no challenge response, leaving control session incomplete")
-                return
-            }
             log(
                 "IAPLINK: tunnel MFi challenges all unanswered - skipping verification, straight to 0xaa05 (judged by later head unit behavior)",
             )
@@ -655,22 +612,6 @@ class VirtualIap2Link(
         } else {
             if (!mib3Armed || mib3CsmStarted || !mib3SynAckQueued) return
             mib3CsmStarted = true
-        }
-        if (bmwMgu35 && !onTunnel) {
-            val peer = engine.peerSynchronization
-            log(
-                "MGU-WIFI: sessions=${peer?.sessions} window=${peer?.maxOutgoing} " +
-                    "retry=${peer?.retransmissionTimeoutMillis}/${peer?.maxRetransmissions} " +
-                    "ack=${peer?.acknowledgementTimeoutMillis}/${peer?.maxAcknowledgements} " +
-                    "dataAckOnly=${engine.suppressStandaloneAck}",
-            )
-            if (engine.controlVersion == 1) {
-                // The v1 identification providing the usual memory key arrives only after AA03.
-                mfiIdentity = "BMW Group MGU-35-P v1 tunnel"
-                mib3AuthStage = 1
-                sendCsmLocked(Iap2MessageIds.MFI_REQUEST_CERTIFICATE)
-                return
-            }
         }
         sendCsmLocked(Iap2MessageIds.START_IDENTIFICATION)
     }
@@ -768,11 +709,8 @@ class VirtualIap2Link(
                 // Params 6/7 = the message lists the head unit declares "it will send / it can receive". Media-key debugging relies on these two lines:
                 // if 0x6800/0x6802 are not in the send list, this head unit does not use iAP2 HID for key delivery at all,
                 // and there is no point spending more effort on this path (check the Bluetooth/AVRCP side instead).
-                var serialFirst = false
                 params[6]?.value?.let { raw ->
                     val sends = u16List(raw)
-                    // On a fresh link after repeated DETECT, use the direct request that worked over Bluetooth.
-                    serialFirst = bmwMgu35 && mib3 && !mguCertificateRestarted && raw.size % 2 == 0 && MFI_AUTH_SERIAL in sends
                     log(
                         "IAPLINK: head unit send list(${sends.size})=" +
                             sends.joinToString(" ") { "0x%04x".format(it) } +
@@ -793,28 +731,8 @@ class VirtualIap2Link(
                     // Memory key = head unit identity + " tunnel": kept separate from the Bluetooth link's memory so they do not pollute each other
                     mfiIdentity = mfiIdentityOf(params) + " tunnel"
                 }
-                // MGU-35-P returned to DETECT after a 41-byte ACK + 1D02 + AA00 POST.
-                // Preserve sequence numbers and the serial queue, but give each packet its own POST.
-                val separate = bmwMgu35 && mib3
-                if (separate) {
-                    log("IAPLINK: BMW MGU-35-P sending identification and certificate separately")
-                    flushOutputLocked()
-                }
                 sendCsmLocked(ids.IDENTIFICATION_ACCEPTED)
-                if (separate && engine.controlVersion == 1 && mib3AuthStage != 0) {
-                    // The v1 peer may identify after authentication. Never open a second challenge.
-                    if (mfiFinished && !mib3ControlSessionNotified) sendMib3BurstLocked()
-                    return
-                }
-                if (separate) flushOutputLocked()
-                // A receiver advertising AA06 can return the serial before the certificate.
-                // Only the first request carries the empty parameter; the AA06 reply below stays bare.
-                if (serialFirst) {
-                    log("IAPLINK: BMW MGU-35-P peer advertises AA06, requesting serial first")
-                    sendCsmLocked(ids.MFI_REQUEST_CERTIFICATE, Iap2Csm.param(0, ByteArray(0)))
-                } else {
-                    sendCsmLocked(ids.MFI_REQUEST_CERTIFICATE)
-                }
+                sendCsmLocked(ids.MFI_REQUEST_CERTIFICATE)
                 mib3AuthStage = 1
             }
 
@@ -835,7 +753,6 @@ class VirtualIap2Link(
 
             ids.MFI_CERTIFICATE -> {
                 if (mib3) {
-                    if (bmwMgu35 && mib3AuthStage !in 1..2) return
                     // Length: what this head unit answered before, else what its certificate asks for, else 20B first
                     mfiCertificateLength = MfiLengthMemory.lengthForCertificate(frame.body)
                     log("IAPLINK: tunnel certificate ${frame.body.size}B asks for a ${mfiCertificateLength ?: "?"}B challenge")
@@ -850,7 +767,6 @@ class VirtualIap2Link(
             }
 
             ids.MFI_RESPONSE -> {
-                if (bmwMgu35 && mib3 && (mib3AuthStage != 3 || mfiCurrentLength == 0)) return
                 if (mib3) {
                     mfiIdentity?.let { MfiLengthMemory.recordSuccess(mfiContext, it, mfiCurrentLength) }
                     log("IAPLINK: tunnel rx=0xaa03 signature ${frame.body.size}B (${mfiCurrentLength}B challenge succeeded, remembered)")
@@ -860,11 +776,7 @@ class VirtualIap2Link(
                 sendCsmLocked(ids.MFI_AUTHENTICATION_SUCCEEDED)
                 if (mib3) {
                     mib3AuthStage = 4
-                    if (bmwMgu35 && engine.controlVersion == 1 && !mib3Identified) {
-                        sendCsmLocked(ids.START_IDENTIFICATION)
-                    } else {
-                        sendMib3BurstLocked()
-                    }
+                    sendMib3BurstLocked()
                 } else {
                     log("IAPLINK: tunnel MFi done - waiting for the peer subscriptions (it then marks the tunnel ready)")
                 }
@@ -1063,8 +975,7 @@ class VirtualIap2Link(
 
         fun text(value: String): ByteArray = if (captured) Iap2Csm.param(0, value.toByteArray(Charsets.UTF_8)) else Iap2Csm.string(0, value)
         val sessionId =
-            bluetoothSessionUuid?.takeIf { bmwMgu35 }
-                ?: mib3WirelessSessionId
+            mib3WirelessSessionId
                 ?: UUID
                     .randomUUID()
                     .toString()

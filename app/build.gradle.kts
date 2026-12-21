@@ -90,8 +90,8 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        // DroidCar's own package (hard fork, 2026-11-23): installs next to upstream CarDeck and the earlier CarDeck Neo builds
-        applicationId = "io.github.ezn24.droidcar"
+        // DroidCar application ID (updated to com.ram.draidcar per user request)
+        applicationId = "com.ram.draidcar"
         minSdk = 31
         targetSdk = 34
         versionCode = effectiveVersionCode
@@ -99,6 +99,12 @@ android {
     }
 
     signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (hasReleaseKeystore) {
             create("release") {
                 storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
@@ -109,33 +115,21 @@ android {
         }
     }
 
-    // bridge dimension: standard = everyday/release (package name unchanged; Shizuku grants are per package name, do not touch);
-    // remote = remote-debug build (separate package name .rd, installable alongside the everyday build; the debug bridge code only goes
-    // into this variant)
-    flavorDimensions += "bridge"
-    productFlavors {
-        create("standard") {
-            dimension = "bridge"
-        }
-        create("remote") {
-            dimension = "bridge"
-            applicationIdSuffix = ".rd"
-            versionNameSuffix = "-rd"
-        }
-    }
-
     buildTypes {
         release {
-            // **No code obfuscation**: the project relies on reflection (SystemProperties, Shizuku API) and
-            // custom AIDL, so R8 needs extra keep rules; the first release just has to run, obfuscation is left for later.
-            isMinifyEnabled = false
-            isShrinkResources = false
-            signingConfig = signingConfigs.getByName(if (hasReleaseKeystore) "release" else "debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            signingConfig = signingConfigs.getByName(if (hasReleaseKeystore) "release" else "debugConfig")
         }
         debug {
             // **Do not add applicationIdSuffix**: the debug build here is the everyday package:
             // Shizuku grants are per package name, so changing it would require re-authorization; the
             // `run-as io.github.ezn24.droidcar` debug path in AGENTS.md would break as well.
+            signingConfig = signingConfigs.getByName("debugConfig")
             versionNameSuffix = "-debug"
         }
     }

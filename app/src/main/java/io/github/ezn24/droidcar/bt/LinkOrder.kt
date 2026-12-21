@@ -233,19 +233,6 @@ internal class LinkOrderPolicy(
     @Synchronized
     fun justLinked(address: String): Boolean = peer(address).linkedAt?.let { now() - it < QUIET_AFTER_LINK_MILLIS } == true
 
-    // CFMOTO #1: leave existing profiles alone and give the bike the first call on every ACL.
-    // A silent incoming call is not an invitation to restart Bluetooth or scan RFCOMM channels.
-    @Synchronized
-    fun nextCfMoto(address: String): Step {
-        val p = peer(address)
-        val link = p.linkedAt ?: return Step.Wait
-        if (publishedAt == Long.MAX_VALUE || p.pairing || p.pairFromCar || p.dialling || p.dialledLink) return Step.Wait
-        val since = maxOf(startedAt, publishedAt, link, p.lastCarCall, p.pairedAt)
-        if (now() - since < GRACE_MILLIS) return Step.Wait
-        p.dialledLink = true
-        return dial(p, LISTEN_CAR_FIRST_MILLIS)
-    }
-
     /** Dual-mode boxes can spend the whole HFP inquiry deciding which service to offer.
      * Keep the listener and HFP up. Never cycle the radio or disconnect a profile for an unproven box. */
     @Synchronized
@@ -453,30 +440,14 @@ internal class LinkOrderPolicy(
     companion object {
         private val OLD = Step.Dial(listenMillis = 0L, dropProfiles = true)
 
-        private val BMW_HEAD_UNIT = Regex("""^BMW[ _-]?\d{3,}""", RegexOption.IGNORE_CASE)
-
-        /**
-         * A BMW head unit (Bluetooth name "BMW 83166") that never worked with our call is not dialled at all: it opens the
-         * link and calls the phone's iAP2 service itself. HyperCar never dials BMWs (`allowOutboundIap2=false`), a G32 iDrive 6
-         * connected only that way ("dialling the car from the phone always failed", fw867/hypercar#242), and in issue #3 our
-         * dial made Android pair the phone while the car was not waiting for one. A BMW where our call worked keeps it.
-         */
-        fun waitsForItsCall(
-            name: String?,
-            order: LinkOrder,
-        ): Boolean =
-            name != null && BMW_HEAD_UNIT.containsMatchIn(name.trim()) && order != LinkOrder.PHONE_FIRST && order != LinkOrder.PHONE_DIALS
-
         /** Orders stored once CarPlay worked on a car (a hang-up alone stores only the guess). */
         private val WORKED = setOf(LinkOrder.PHONE_FIRST, LinkOrder.CAR_FIRST, LinkOrder.PHONE_DIALS)
 
-        /** Time a car gets to dial in before the phone does (slipstream and HyperCar both use 8 s; the CFMOTO took 2.7 s). */
+        /** Time a car gets to dial in before the phone does. */
         const val GRACE_MILLIS = 8_000L
 
         /** A link this much older than our service still counts as fresh: the car asks for services after 0.7 s and more. */
         const val FRESH_SLACK_MILLIS = 500L
-
-        fun isCfMoto(name: String?): Boolean = name?.trim()?.startsWith("CFMOTO-", ignoreCase = true) == true
 
         const val MAX_RESTARTS = 2
 

@@ -9,7 +9,6 @@ import io.github.ezn24.droidcar.audio.AudioProfile
 import io.github.ezn24.droidcar.audio.AudioSender
 import io.github.ezn24.droidcar.audio.AudioTuning
 import io.github.ezn24.droidcar.bt.AdapterMode
-import io.github.ezn24.droidcar.bt.CfMotoPolicy
 import io.github.ezn24.droidcar.iap2.AdapterTransportId
 import io.github.ezn24.droidcar.iap2.Iap2Csm
 import io.github.ezn24.droidcar.iap2.Iap2MessageIds
@@ -67,8 +66,6 @@ class AirPlayClient(
      * (catplay force_announces every 1 s).
      */
     private val retryTick: ((attempt: Int) -> Unit)? = null,
-    private val mguUuid: String? = null,
-    private val scopedBike: Boolean = false,
 ) {
     /**
      * The receiver endpoint currently in use. Hot-updated by the controller when 0x4301 arrives late / mDNS comes online later;
@@ -113,17 +110,6 @@ class AirPlayClient(
     /** Enabled after pair-verify: every later RTSP message is wrapped in encryption as a whole. */
     @Volatile
     private var cipher: ControlCipher? = null
-
-    internal val keepCfMotoHandoff: Boolean
-        get() = CfMotoPolicy.keepHandoff(endpoint.ssid, cipher != null, cancelled)
-
-    internal var recoverCfMotoWifi: (() -> Boolean)? = null
-    private var rebindAttempted = false
-
-    internal var eventNetworkLost = false
-        private set
-
-    private var networkMissing = false
 
     /** /info cached during the handshake (for audio negotiation: audioType/format/latency chosen from what the head unit declares). */
     @Volatile
@@ -283,16 +269,7 @@ class AirPlayClient(
                 runCatching { retryTick?.invoke(attempt) }
             }
             close()
-            networkMissing = false
             if (!ensureConnected(2_000)) {
-                val recover = recoverCfMotoWifi
-                if (networkMissing && recover != null && !rebindAttempted && !cancelled) {
-                    rebindAttempted = true
-                    log("CFMOTO: ENONET on the control connection, requesting a fresh WiFi binding")
-                    if (recover()) continue
-                    log("CFMOTO: WiFi recovery failed or the connection was cancelled")
-                    return null
-                }
                 if (attempt == 1 || attempt % 5 == 0) {
                     log(
                         "AIRPLAY: head unit AirPlay port not open (waiting for you to tap the phone icon on the head unit / the head unit to send a ctrl invite)... retry #$attempt",
@@ -336,13 +313,13 @@ class AirPlayClient(
                     close()
                     if (!ensureConnected(2_000)) continue
                     val fastPathTransport = TlvTransport { path, body -> postPairing(path, body) }
-                    val receiverStaticKey = endpoint.publicKey?.let(::hexToBytes)
+                    val receiverStaticKey = endpoint.publicKey?.let(AirPlayRtspSupport::hexToBytes)
                     val keys = PairVerifyClient(identity, fastPathTransport, log).run(receiverStaticKey)
                     cipher = ControlCipher(keys.phoneReadKey, keys.phoneWriteKey)
                     log("AIRPLAY: control-channel encryption enabled (paired fast path)")
                     return keys
                 }
-                val receiverStaticKey = endpoint.publicKey?.let(::hexToBytes)
+                val receiverStaticKey = endpoint.publicKey?.let(AirPlayRtspSupport::hexToBytes)
                 val keys = PairVerifyClient(identity, transport, log).run(receiverStaticKey)
                 // Both sides enable encryption immediately after pair-verify (the receiver turns it on after the M4 reply)
                 cipher = ControlCipher(keys.phoneReadKey, keys.phoneWriteKey)
@@ -536,9 +513,6 @@ class AirPlayClient(
         iapTunnel = null
         iapLink?.close()
         iapLink = null
-        mguStartup = null
-        ct5Startup = null
-        mguDeviceId = null
         resetAdapterSessionState()
         // controlIapTx / adapterUiTx are not shut down here: close() is reused by retry paths on the same instance
         // (retryWithPairing etc.). Their threads end on their own after 30 s idle (idleExpiringSerialExecutor):
@@ -845,11 +819,7 @@ class AirPlayClient(
         }
         val deviceId = setupDeviceId()
         val adapterMac =
-            if (!AdapterMode.active && (mguUuid != null || scopedBike) && initialSsid == endpoint.ssid) {
-                wifiMacAddress(requireSocketInterface = true).also {
-                    log("AIRPLAY: SETUP Wi-Fi identity source=" + if (it != null) "socket interface" else "fallback")
-                }
-            } else if (AdapterMode.active) {
+            if (AdapterMode.active) {
                 wifiMacAddress().also { mac ->
                     log(
                         "AIRPLAY: adapter mode SETUP identity deviceID=$deviceId macAddress=" +
@@ -865,7 +835,6 @@ class AirPlayClient(
                 timingServer.port,
                 encrypted = cipher != null,
                 macAddress = adapterMac ?: DEFAULT_SETUP_MAC_ADDRESS,
-                bike = scopedBike,
             )
         log(
             "AIRPLAY: initial SETUP body=${body.size}B timingPort=${timingServer.port} " +
@@ -995,34 +964,12 @@ class AirPlayClient(
         log("AIRPLAY: hidDevices parse result uuids=$parsedHidUuids")
         sessionSetUp = true
         val profile = HeadUnitProfile.identify(negotiatedInfo?.get("manufacturer"), receiverModel())
-        log("AIRPLAY: compatibility=$profile override=${selectedProfile()} adapter=${AdapterMode.active}")
-        // /info may lack the maker: the iAP2 identity (HeadUnitIdentity) then says "General Motors A2LL".
-        if (selectedProfile() == HeadUnitProfile.CADILLAC_A2LL ||
-            (
-                !AdapterMode.active &&
-                    HeadUnitProfile.CADILLAC_A2LL.isModel(receiverModel()) &&
-                    (
-                        profile == HeadUnitProfile.CADILLAC_A2LL ||
-                            HeadUnitProfile.ofIdentity(headUnit) == HeadUnitProfile.CADILLAC_A2LL
-                    )
-            )
-        ) {
-            ct5Startup = MguStartup()
-        }
-        if (isBmwMgu35()) {
-            mguStartup = MguStartup()
-            mguDeviceId = deviceId
-        }
+        log("AIRPLAY: compatibility=$profile adapter=${AdapterMode.active}")
         val screenW = ((display?.get("widthPixels") as? Long) ?: 1080L).toInt()
         val screenH = ((display?.get("heightPixels") as? Long) ?: 2320L).toInt()
-        val needsIphoneHevc =
-            io.github.ezn24.droidcar.video.HevcConfig
-                .needsIphoneForm(infoRoot?.get("manufacturer"), infoRoot?.get("model"))
         val info =
             SetupInfo(
-                advisoryArea = VisibleArea.advisory(infoRoot, display, screenW, screenH),
-                visibleArea = VisibleArea.reported(infoRoot, display, screenW, screenH, ::uuidText),
-                iphoneHevc = needsIphoneHevc,
+                visibleArea = VisibleArea.reported(infoRoot, display, screenW, screenH, AirPlayRtspSupport::uuidText),
                 eventPort = portOf(root["eventPort"]),
                 timingPort = portOf(root["timingPort"]),
                 keepAlivePort = root["keepAlivePort"]?.let(::portOf)?.takeIf { it != 0 },
@@ -1032,7 +979,7 @@ class AirPlayClient(
                 // Display UUID of /info displays[0] (a real iPhone fills it back into the screen-stream SETUP;
                 // the key name is lowercase "uuid", with uppercase "UUID" as a fallback)
                 displayUuid =
-                    uuidText(
+                    AirPlayRtspSupport.uuidText(
                         display?.get("uuid")
                             ?: display?.get("UUID")
                             ?: display?.get("displayUUID"),
@@ -1041,7 +988,7 @@ class AirPlayClient(
                 hidDeviceUuids = parsedHidUuids,
                 hidDescriptors = parsedHidDescriptors,
                 // Audi MMI 3315 declares true: the screen-stream keepAlive uses opcode=5 with a bplist stats body
-                keepAliveSendStatsAsBody = (infoRoot?.get("keepAliveSendStatsAsBody") as? Boolean) == true || needsIphoneHevc,
+                keepAliveSendStatsAsBody = (infoRoot?.get("keepAliveSendStatsAsBody") as? Boolean) == true,
                 // HEVC needs both halves: the empty dictionary hevcInfo in /info + enabledFeatures of the session SETUP reply containing "hevc"
                 // (our proposal list CONTROLLER_FEATURES already carries hevc). Protocol facts come from CarPlayStation
                 // (GPL, read-only comparison): HEVC is marked neither in the features bitmap nor in extendedFeatures.
@@ -1054,7 +1001,7 @@ class AirPlayClient(
                             ?.mapNotNull { it as? Map<*, *> }
                             ?.firstOrNull { (it["type"] as? Number)?.toInt() == ALT_SCREEN_STREAM_TYPE.toInt() }
                             ?.let { alt ->
-                                val uuid = uuidText(alt["uuid"] ?: alt["UUID"]) ?: return@let null
+                                val uuid = AirPlayRtspSupport.uuidText(alt["uuid"] ?: alt["UUID"]) ?: return@let null
                                 AltDisplay(
                                     uuid,
                                     ((alt["widthPixels"] as? Number)?.toInt() ?: 0),
@@ -1079,8 +1026,7 @@ class AirPlayClient(
             "AIRPLAY: ✓ SETUP done eventPort=${info.eventPort} timingPort=${info.timingPort} " +
                 "keepAlive=${info.keepAlivePort ?: "none"} features=${info.enabledFeatures} " +
                 "display=${info.displayWidth}x${info.displayHeight}@${info.maxFps} hevc=${info.hevc} " +
-                "displayUuid=${info.displayUuid}" +
-                (if (needsIphoneHevc) " (this head unit needs HEVC in the iPhone's form)" else ""),
+                "displayUuid=${info.displayUuid}",
         )
         if (info.visibleArea.width < screenW || info.visibleArea.height < screenH) {
             log("AIRPLAY: the head unit covers part of the screen, visible ${info.visibleArea}")
@@ -1254,24 +1200,24 @@ class AirPlayClient(
                 collected.write(chunk, 0, count)
                 val bytes = collected.toByteArray()
                 if (expected < 0) {
-                    val separator = indexOf(bytes, HEAD_SEPARATOR)
+                    val separator = AirPlayRtspSupport.indexOf(bytes, AirPlayRtspSupport.HEAD_SEPARATOR)
                     if (separator >= 0) {
                         val (_, contentLength) =
-                            parseRtspHead(String(bytes, 0, separator, Charsets.ISO_8859_1))
-                        expected = separator + HEAD_SEPARATOR.size + contentLength
+                            AirPlayRtspSupport.parseRtspHead(String(bytes, 0, separator, Charsets.ISO_8859_1))
+                        expected = separator + AirPlayRtspSupport.HEAD_SEPARATOR.size + contentLength
                     }
                 }
                 if (expected >= 0 && bytes.size >= expected) break
             }
             val bytes = collected.toByteArray()
-            val separator = indexOf(bytes, HEAD_SEPARATOR)
+            val separator = AirPlayRtspSupport.indexOf(bytes, AirPlayRtspSupport.HEAD_SEPARATOR)
             if (separator < 0) {
                 log("AIRPLAY: /info side channel got no valid reply (${bytes.size}B; the head unit may only serve bound sessions)")
                 return null
             }
             val headText = String(bytes, 0, separator, Charsets.ISO_8859_1)
-            val (line, contentLength) = parseRtspHead(headText)
-            val bodyStart = separator + HEAD_SEPARATOR.size
+            val (line, contentLength) = AirPlayRtspSupport.parseRtspHead(headText)
+            val bodyStart = separator + AirPlayRtspSupport.HEAD_SEPARATOR.size
             val infoBody = bytes.copyOfRange(bodyStart, minOf(bodyStart + contentLength, bytes.size))
             return parseInfoBody("side channel $line", infoBody)
         } catch (error: Exception) {
@@ -1313,9 +1259,6 @@ class AirPlayClient(
         val altDisplay: AltDisplay? = null,
         /** Part of the main display the car does not cover with its own things ([VisibleArea]). */
         val visibleArea: VisibleArea.Rect = VisibleArea.Rect(0, 0, displayWidth, displayHeight),
-        /** The head unit shows only HEVC in the iPhone's form (`HevcConfig.needsIphoneForm`). */
-        val iphoneHevc: Boolean = false,
-        val advisoryArea: VisibleArea.Rect? = null,
     )
 
     class AltDisplay(
@@ -1641,9 +1584,8 @@ class AirPlayClient(
     // Reuses [io.github.ezn24.droidcar.iap2.Iap2LinkEngine] for the handshake and frame exchange.
 
     internal val diagnostics = ProjectionDiagnostics()
-    internal var compatibility: CarCompatibility? = null
 
-    private fun screenProfile() = selectedProfile() ?: HeadUnitProfile.identify(negotiatedInfo?.get("manufacturer"), receiverModel())
+    private fun screenProfile() = HeadUnitProfile.identify(negotiatedInfo?.get("manufacturer"), receiverModel())
 
     private fun probeTunnel() = workedBefore && !screenProfile().tunnelLinkOnly()
 
@@ -1652,12 +1594,6 @@ class AirPlayClient(
     internal fun armsInput() = screenProfile().armsInput()
 
     internal fun sendsAudio() = screenProfile().sendsAudio()
-
-    internal fun selectedProfile(): HeadUnitProfile? {
-        val c = compatibility ?: return null
-        if (AdapterMode.active || initialSsid != endpoint.ssid) return null
-        return c.attempt?.takeIf { c.accepts(negotiatedInfo?.get("manufacturer") as? String, receiverModel()) }
-    }
 
     internal fun tunnelSummary(): String = adapterIapLink?.tunnelSummary() ?: iapLink?.tunnelSummary() ?: "not armed"
 
@@ -1698,8 +1634,6 @@ class AirPlayClient(
                 ?: VirtualIap2Link(
                     log = { line -> log(line) },
                     sendEventIap = ::sendIap,
-                    bmwMgu35 = isBmwMgu35(),
-                    bluetoothSessionUuid = mguUuid?.takeIf { initialSsid == endpoint.ssid },
                     sendControlIap = ::postControlIap,
                     tunnelWriter = { iapTunnel },
                     alive = { socket?.isClosed == false },
@@ -1741,33 +1675,10 @@ class AirPlayClient(
         }
         val generation = linkGeneration ?: ReceiverProfile.LinkGeneration.EVENT_LINK
         obtainIapLink().setGeneration(generation)
-        val detect = TunnelPolicy.detect(headUnit, receiverVersion(), probeTunnel(), bmwMgu35 = isBmwMgu35())
+        val detect = TunnelPolicy.detect(headUnit, probeTunnel())
         if (detect != TunnelPolicy.Detect.AT_ONCE) log("IAPLINK: waiting for the head unit's own marker ($detect)")
         obtainIapLink().armMib3(detect)
     }
-
-    @Volatile
-    internal var mguStartup: MguStartup? = null
-        private set
-
-    @Volatile
-    private var ct5Startup: MguStartup? = null
-
-    internal val projectionStartup: MguStartup? get() = mguStartup ?: ct5Startup
-
-    private var mguDeviceId: String? = null
-
-    internal fun isBmwMgu35(): Boolean =
-        !AdapterMode.active &&
-            (
-                TunnelPolicy.isBmwMgu35(negotiatedInfo?.get("manufacturer"), receiverModel()) ||
-                    selectedProfile() == HeadUnitProfile.BMW_MGU_35_P
-            )
-
-    internal fun isChairPlay(): Boolean =
-        !AdapterMode.active &&
-            io.github.ezn24.droidcar.video.ChairPlayFlow
-                .matches(headUnit, receiverModel())
 
     internal fun receiverModel(): String? = (negotiatedInfo?.get("model") as? String)?.trim()
 
@@ -1813,11 +1724,6 @@ class AirPlayClient(
                         (if (reply.isEmpty()) "" else " resp=${reply.size}B hex=" + hexPrefix(reply))
                 if (controlIapCount <= 10 || controlIapCount % 50 == 0 || reply.isNotEmpty()) {
                     log(head)
-                }
-                // The head unit may stuff link bytes directly into the reply body (instead of sending them on the event channel): if recognized, feed them to
-                // the link engine instead of leaving them idle in the response.
-                if (isBmwMgu35() && !cancelled && reply.isNotEmpty() && !looksLikeIapLink(reply)) {
-                    mguCommandBytes(reply)?.let { iapLink?.onCarBytes(it) }
                 }
                 if (reply.isNotEmpty() && looksLikeIapLink(reply)) {
                     log("IAPLINK: control-channel reply contains link bytes ${reply.size}B -> feeding the link engine")
@@ -2235,38 +2141,6 @@ class AirPlayClient(
 
         /** Adapter mode: release RFCOMM this long after disableBluetooth even if the tunnel is not up (reference). */
         private const val BLUETOOTH_RELEASE_FALLBACK_MS = 10_000L
-
-        /** RTSP message header terminator and header-field regexes (shared by the request/reply reassembly paths; do not inline again). */
-        private val HEAD_SEPARATOR = "\r\n\r\n".toByteArray(Charsets.US_ASCII)
-
-        private val CONTENT_LENGTH_REGEX = Regex("Content-Length:\\s*(\\d+)", RegexOption.IGNORE_CASE)
-
-        private val CSEQ_REGEX = Regex("CSeq:\\s*(\\d+)", RegexOption.IGNORE_CASE)
-
-        /** Parses the RTSP message header: first line + Content-Length (shared by the two reassembly paths). */
-        fun parseRtspHead(headText: String): Pair<String, Int> {
-            val contentLength =
-                CONTENT_LENGTH_REGEX
-                    .find(headText)
-                    ?.groupValues
-                    ?.get(1)
-                    ?.toIntOrNull() ?: 0
-            val firstLine = headText.lineSequence().firstOrNull() ?: ""
-            return firstLine to contentLength
-        }
-
-        fun indexOf(
-            source: ByteArray,
-            target: ByteArray,
-        ): Int {
-            outer@ for (index in 0..source.size - target.size) {
-                for (offset in target.indices) {
-                    if (source[index + offset] != target[offset]) continue@outer
-                }
-                return index
-            }
-            return -1
-        }
     }
 
     /**
@@ -2869,30 +2743,6 @@ class AirPlayClient(
         return sendRecord().also { if (it) recorded = true }
     }
 
-    // The MGU owns the Bluetooth transition. Do not run the adapter RFCOMM release timer or
-    // locally disconnect other profiles. Keep the event replies and first video frame unblocked.
-    private fun handoffMgu(startup: MguStartup) {
-        val mac = mguDeviceId?.uppercase() ?: return
-        val valid = MAC_ADDRESS_REGEX.matches(mac) && mac != DeviceIdentity.PLACEHOLDER_MAC
-        if (!startup.claimHandoff(recorded = true, modesAccepted = modesAsserted, validIdentity = valid)) return
-        adapterUiTx.execute {
-            if (cancelled || mguStartup !== startup || screenHandedToCar) return@execute
-            try {
-                val (status, _) =
-                    request(
-                        "POST",
-                        "/command",
-                        BinaryPlist.encode(disableBluetoothCommand(mac)),
-                        timeoutMillis = 2_000,
-                        contentType = "application/x-apple-binary-plist",
-                    )
-                log("AIRPLAY: BMW MGU-35-P disableBluetooth after RECORD [$status]")
-            } catch (error: IOException) {
-                log("AIRPLAY: BMW MGU-35-P handoff unanswered: ${error.message}")
-            }
-        }
-    }
-
     private fun sendRecord(): Boolean =
         try {
             val (statusLine, _) =
@@ -2907,7 +2757,6 @@ class AirPlayClient(
             // Adapter wireless order: disableBluetooth right after the session is live. DroidCar's
             // screen SETUP and modesChanged already ran before RECORD, so this is the earliest point.
             if (ok && AdapterMode.active && !disableBluetoothSent) sendDisableBluetooth()
-            if (ok && !AdapterMode.active) mguStartup?.let(::handoffMgu)
             ok
         } catch (error: IOException) {
             log("AIRPLAY: RECORD failed - ${error.message}")
@@ -2932,17 +2781,7 @@ class AirPlayClient(
             return
         }
         val first = receiverHost() ?: return
-        val bike = keepCfMotoHandoff
-        val initialNetwork = if (bike) CarNetwork.provider() else null
-        val started = if (bike) System.nanoTime() else 0L
-        eventNetworkLost = false
-        if (bike && initialNetwork == null) {
-            eventNetworkLost = true
-            log("CFMOTO: WiFi lost before event connect, skipping default network")
-            return
-        }
-        // The pairing's address first, then the receiver's other addresses: ChairPlay (2026-12-10) answered the screen and
-        // control ports on IPv4 while its event port took only IPv6, so every IPv4 try timed out and touch never arrived
+        // Try the pairing's address first, then the receiver's other addresses in case the event port listens on a different family.
         val hosts = (listOf(first) + EndpointHosts.candidates(endpoint.ipAddresses)).distinct()
         var host = first
         try {
@@ -2951,18 +2790,8 @@ class AirPlayClient(
             for ((index, candidate) in hosts.withIndex()) {
                 val attempt = Socket()
                 try {
-                    val pinned = CarNetwork.bind(attempt, "event channel")
-                    if (bike && !pinned) {
-                        val live = initialNetwork?.let { CarNetwork.connectivity?.getLinkProperties(it) }
-                        if (CarNetwork.provider() != initialNetwork || live == null) {
-                            eventNetworkLost = true
-                            runCatching { attempt.close() }
-                            log("CFMOTO: event socket lost its WiFi binding, skipping default network")
-                            return
-                        }
-                    }
-                    val pairedAddress = if (bike && scopedBike && index == 0) activeAddress else null
-                    val address = pairedAddress ?: resolveAddress(candidate)
+                    CarNetwork.bind(attempt, "event channel")
+                    val address = resolveAddress(candidate)
                     attempt.connect(InetSocketAddress(address, setup.eventPort), if (index == 0) 5_000 else 2_500)
                     found = attempt
                     host = candidate
@@ -2970,7 +2799,6 @@ class AirPlayClient(
                 } catch (error: IOException) {
                     runCatching { attempt.close() }
                     lastError = error
-                    if (bike && error.message?.contains("ENONET") == true) break
                     if (index + 1 <
                         hosts.size
                     ) {
@@ -3042,7 +2870,7 @@ class AirPlayClient(
                             val isRequest = tokens.size >= 2 && tokens[1].startsWith("/")
                             if (!isRequest) continue
                             // Head unit request: reply 200 (echoing the request CSeq) before acting on it; /command is dispatched, the rest is throttled and logged
-                            val cseq = CSEQ_REGEX.find(message.head)?.groupValues?.get(1)
+                            val cseq = AirPlayRtspSupport.CSEQ_REGEX.find(message.head)?.groupValues?.get(1)
                             if (!firstLine.contains("/command")) {
                                 respondEventRequest(cseq)
                                 unknownEventRequests++
@@ -3116,52 +2944,6 @@ class AirPlayClient(
             }
         } catch (error: IOException) {
             log("EVENT: connection failed - ${error.message}")
-            eventNetworkLost =
-                CfMotoPolicy.lostDuringEvent(endpoint.ssid, bike, error.message.orEmpty()) {
-                    val current = CarNetwork.provider()
-                    current == null ||
-                        current != initialNetwork ||
-                        CarNetwork.connectivity?.getLinkProperties(current)?.interfaceName == null
-                }
-        } finally {
-            if (bike) {
-                val elapsed = (System.nanoTime() - started) / 1_000_000L
-                log("CFMOTO: event connect ${elapsed}ms network=$initialNetwork -> ${CarNetwork.provider()} lost=$eventNetworkLost")
-            }
-        }
-    }
-
-    /** Streaming RTSP message reassembler: feed arbitrary plaintext fragments, pop complete messages (first line + body). */
-    private class RtspAccumulator {
-        /** Complete message: first line (for classification), full header text (to extract CSeq), body. */
-        class Message(
-            val firstLine: String,
-            val head: String,
-            val body: ByteArray,
-        )
-
-        private var buffer = ByteArray(0)
-
-        fun offer(bytes: ByteArray): List<Message> {
-            if (bytes.isEmpty()) return emptyList()
-            buffer += bytes
-            val messages = ArrayList<Message>()
-            while (true) {
-                val index = indexOf(buffer, HEAD_SEPARATOR)
-                if (index < 0) break
-                val headText = String(buffer, 0, index, Charsets.ISO_8859_1)
-                val (firstLine, contentLength) = parseRtspHead(headText)
-                val bodyStart = index + HEAD_SEPARATOR.size
-                if (buffer.size - bodyStart < contentLength) break
-                messages +=
-                    Message(
-                        firstLine,
-                        headText,
-                        buffer.copyOfRange(bodyStart, bodyStart + contentLength),
-                    )
-                buffer = buffer.copyOfRange(bodyStart + contentLength, buffer.size)
-            }
-            return messages
         }
     }
 
@@ -3181,15 +2963,6 @@ class AirPlayClient(
         )
 
     // ---- RTSP requests ----
-
-    private fun traceCfMotoClose(
-        client: Socket,
-        reason: String,
-    ) {
-        if (recoverCfMotoWifi != null) {
-            log("CFMOTO: control reader ended ($reason), localClosed=${client.isClosed} current=${client === socket} cancelled=$cancelled")
-        }
-    }
 
     private fun ensureConnected(timeoutMillis: Int = 5_000): Boolean {
         if (socket?.isConnected == true && socket?.isClosed == false) return true
@@ -3212,10 +2985,6 @@ class AirPlayClient(
                 try {
                     resolveAddress(host)
                 } catch (error: Exception) {
-                    // A scoped link can disappear before a socket is even created.
-                    if (scopedBike && CfMotoPolicy.shouldRebind(target.ssid, error.message, rebindAttempted)) {
-                        networkMissing = true
-                    }
                     failures += "$host (resolve failed: ${error.message})"
                     continue
                 }
@@ -3239,9 +3008,6 @@ class AirPlayClient(
                 log("AIRPLAY: TCP connected $activeHost:${target.airPlayPort} (local ${newSocket.localAddress.hostAddress})")
                 return true
             } catch (error: IOException) {
-                if (CfMotoPolicy.shouldRebind(target.ssid, error.message, rebindAttempted)) {
-                    networkMissing = true
-                }
                 failures += "$host (${error.message})"
             }
         }
@@ -3261,13 +3027,6 @@ class AirPlayClient(
     private fun resolveAddress(host: String): InetAddress {
         val address = InetAddress.getByName(host)
         if (address is Inet6Address && address.isLinkLocalAddress && address.scopeId == 0) {
-            // A scoped FA85 request may use a secondary WLAN while the default WLAN stays up.
-            if (scopedBike && initialSsid == endpoint.ssid) {
-                val network = CarNetwork.provider() ?: throw IOException("ENONET: missing CFMOTO network")
-                val name = CarNetwork.connectivity?.getLinkProperties(network)?.interfaceName
-                val nic = name?.let { NetworkInterface.getByName(it) } ?: throw IOException("ENONET: missing CFMOTO interface")
-                return Inet6Address.getByAddress(null, address.address, nic)
-            }
             val zone = host.substringAfter('%', "").takeIf { it.isNotEmpty() }
             val iface = zone?.let { runCatching { NetworkInterface.getByName(it) }.getOrNull() } ?: wifiInterface()
             if (iface != null) {
@@ -3443,7 +3202,6 @@ class AirPlayClient(
             while (true) {
                 val count = input.read(chunk)
                 if (count < 0) {
-                    traceCfMotoClose(client, "EOF")
                     break
                 }
                 val encryption = cipher
@@ -3470,13 +3228,12 @@ class AirPlayClient(
                 if (data.isEmpty()) continue
                 buffer += data
                 while (true) {
-                    val parsed = parseRtspMessage(buffer) ?: break
+                    val parsed = AirPlayRtspSupport.parseRtspMessage(buffer) ?: break
                     buffer = parsed.rest
                     dispatchResponse(parsed.statusLine, parsed.body, parsed.head)
                 }
             }
-        } catch (error: IOException) {
-            traceCfMotoClose(client, "${error.javaClass.simpleName}: ${error.message}")
+        } catch (_: IOException) {
         } finally {
             // Only the "current" reader thread clears the books: a reconnect swaps the socket and starts a new reader thread, and the old thread must not harm the new session
             if (generation == readerGeneration) {
@@ -3485,34 +3242,13 @@ class AirPlayClient(
         }
     }
 
-    /** Control channel message (for CSeq dispatch; head is for diagnostics and request/reply classification). */
-    private class RtspMessage(
-        val statusLine: String,
-        val body: ByteArray,
-        val head: String,
-    ) {
-        // Parsed once: these were getters that re-ran the regex / split on every access (2-4 times per reply)
-        val cseq: Int? =
-            CSEQ_REGEX
-                .find(head)
-                ?.groupValues
-                ?.get(1)
-                ?.toIntOrNull()
-
-        /** Request sent by the head unit (first line is `METHOD /path RTSP/1.0`); a reply's first line is `RTSP/1.0 200 OK`. */
-        val isRequest: Boolean =
-            statusLine.split(" ").let { tokens -> tokens.size >= 2 && tokens[1].startsWith("/") }
-    }
-
     private fun dispatchResponse(
         statusLine: String,
         body: ByteArray,
         head: String,
     ) {
         val message = RtspMessage(statusLine, body, head)
-        // A reverse POST owns its own CSeq space, even while our POST with the same number is pending.
-        val mguRequest = isBmwMgu35() && message.isRequest
-        val queue = if (mguRequest) null else message.cseq?.let { pendingResponses[it] }
+        val queue = message.cseq?.let { pendingResponses[it] }
         if (queue != null) {
             // Heads are kept for the diagnostics of the latest requests only: every reply used to be stored for the client's
             // lifetime (~3600 per hour from /feedback alone)
@@ -3548,12 +3284,6 @@ class AirPlayClient(
                         },
                     )
                     out.flush()
-                }
-            }
-            if (mguRequest && statusLine.startsWith("POST /command ") && !cancelled) {
-                mguCommandBytes(body)?.let { data ->
-                    log("MGU-WIFI: inbound control command bytes=${data.size}")
-                    onIapEventBytes(data)
                 }
             }
         }
@@ -3617,35 +3347,6 @@ class AirPlayClient(
             ?.replace("\r\n", " | ")
             .orEmpty()
 
-    /** Parse result (message + unconsumed remaining bytes). */
-    private class ParsedRtsp(
-        val statusLine: String,
-        val body: ByteArray,
-        val head: String,
-        val rest: ByteArray,
-    )
-
-    /**
-     * Cuts a complete message (head + Content-Length body) out of the buffer.
-     * Called only from the control channel reader thread (the buffer is that thread's local state, no cross-thread sharing).
-     */
-    private fun parseRtspMessage(buffer: ByteArray): ParsedRtsp? {
-        val separatorIndex = indexOf(buffer, HEAD_SEPARATOR)
-        if (separatorIndex < 0) return null
-        val headText = String(buffer, 0, separatorIndex, Charsets.ISO_8859_1)
-        val (statusLine, contentLength) = parseRtspHead(headText)
-        val bodyStart = separatorIndex + HEAD_SEPARATOR.size
-        if (buffer.size - bodyStart < contentLength) return null
-        val responseBody = buffer.copyOfRange(bodyStart, bodyStart + contentLength)
-        val rest =
-            if (buffer.size > bodyStart + contentLength) {
-                buffer.copyOfRange(bodyStart + contentLength, buffer.size)
-            } else {
-                ByteArray(0)
-            }
-        return ParsedRtsp(statusLine, responseBody, headText, rest)
-    }
-
     // ---- Identity persistence ----
 
     private fun loadOrCreateIdentity(): ControllerIdentity {
@@ -3703,18 +3404,13 @@ class AirPlayClient(
         encrypted: Boolean = true,
         /** Adapter mode passes the Wi-Fi interface MAC; everyone else keeps the legacy value. */
         macAddress: String = DEFAULT_SETUP_MAC_ADDRESS,
-        /**
-         * CFMOTO FA85 (issue #1): the values of catplay, which slipstream runs on this bike. It proposes no features at
-         * all; with our list the bike enabled five of them and closed its hotspot 0.2-0.3 s later (3 of 3, 2026-12-15).
-         */
-        bike: Boolean = false,
     ): ByteArray {
         val fields =
             linkedMapOf<String, Any?>(
                 "deviceID" to deviceId,
                 "macAddress" to macAddress,
                 "name" to "iPhone",
-                "model" to if (bike) "iPhone8.1" else "iPhone14,2",
+                "model" to "iPhone14,2",
                 "osName" to "iPhone OS",
                 "osBuildVersion" to "19A404",
                 "osVersion" to "15.0.2",
@@ -3734,9 +3430,8 @@ class AirPlayClient(
                 "statsCollectionEnabled" to false,
                 "updateSessionRequest" to false,
                 "keepAliveLowPower" to true,
-                "features" to if (bike) emptyList() else CONTROLLER_FEATURES,
+                "features" to CONTROLLER_FEATURES,
             )
-        if (bike) fields["isScreenMirroringSession"] = false
         if (!encrypted) {
             // AirPlayEncryptionType::NONE = 1<<0 (catplay's downgrade value when /pair-setup was not used).
             // Without this key a strict receiver may treat the session as "encrypted but keyless" and reject it.
@@ -3745,46 +3440,12 @@ class AirPlayClient(
         return BinaryPlist.encode(fields)
     }
 
-    private fun typeName(value: Any?): String =
-        when (value) {
-            null -> "null"
-            is ByteArray -> "data(${value.size}B)"
-            is List<*> -> "list(${value.size})"
-            is Map<*, *> -> "dict(${value.size})"
-            is String -> "str(${value.length})"
-            else -> value.javaClass.simpleName
-        }
-
-    /**
-     * `/info displays[].uuid` stringified uniformly.
-     *
-     * All three encodings have been seen: strings (Audi "0"/"1", some firmware gives a 36-char UUID),
-     * the **16-byte UUID type** (bplist 0xB; `toString()` would turn into garbage like `[B@1f2e3d4`),
-     * and CFKeyedArchiver UID (an integer). The `uuid` in the screen-stream SETUP must be
-     * **exactly identical** to what the receiver declares, otherwise the head unit may accept the stream but bind it to no screen (symptom: "connected but no picture").
-     */
-    private fun uuidText(value: Any?): String? =
-        when (value) {
-            null -> null
-            is String -> value.takeIf { it.isNotBlank() }
-            is ByteArray ->
-                if (value.size == 16) {
-                    val hex = value.joinToString("") { "%02x".format(it) }
-                    "${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-" +
-                        "${hex.substring(16, 20)}-${hex.substring(20)}"
-                } else {
-                    value.joinToString("") { "%02x".format(it) }
-                }
-            is Number -> value.toString()
-            else -> value.toString().takeIf { it.isNotBlank() }
-        }
-
     private fun logInfoSummary(root: Map<*, *>) {
         // Full list of top-level fields (key: type): shows at a glance under which key the head unit hides its capabilities, instead of only knowing
         // the few official Apple keys (BMW iD9's HID declaration may sit on a key we do not parse)
         log(
             "AIRPLAY: /info top-level fields(${root.size})=" +
-                root.entries.joinToString(" ") { (key, value) -> "$key:${typeName(value)}" },
+                root.entries.joinToString(" ") { (key, value) -> "$key:${AirPlayRtspSupport.typeName(value)}" },
         )
         // Any key whose name contains hid is printed in full (device list + descriptors are the prerequisite for the touch path)
         root.entries
@@ -3827,52 +3488,4 @@ class AirPlayClient(
             )
         }
     }
-
-    private fun hexToBytes(hex: String): ByteArray? {
-        val cleaned = hex.trim()
-        if (cleaned.length % 2 != 0) return null
-        return try {
-            ByteArray(cleaned.length / 2) { index ->
-                cleaned.substring(index * 2, index * 2 + 2).toInt(16).toByte()
-            }
-        } catch (_: NumberFormatException) {
-            null
-        }
-    }
-}
-
-/**
- * Pairing failure retry backoff (pure function, pinned by replay tests): 403 = the real-car "trust established, head unit not ready"
- * state (real-device sysdiagnose: the ready window is about 18~20 s, and frequent retries may keep resetting its state machine);
- * other failures (port not open etc.) keep polling quickly, waiting for the invite.
- */
-internal fun pairingRetryBackoffMs(failureMessage: String): Long = if (failureMessage.contains("403")) 5_000L else 500L
-
-/** `disableBluetooth` command body: deviceID is "MAC address of Bluetooth device to disable connectivity to" (Apple). */
-internal fun disableBluetoothCommand(bluetoothMac: String): Map<String, Any?> =
-    linkedMapOf(
-        "type" to "disableBluetooth",
-        "params" to linkedMapOf<String, Any?>("deviceID" to bluetoothMac.uppercase()),
-    )
-
-private val MAC_ADDRESS_REGEX = Regex("([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}")
-
-/** First MAC in [text] as upper-case colon form; null for none or the all-zero / Android placeholder. */
-
-/**
- * The MAC an EUI-64 link-local address was formed from (fe80::XXYY:ZZff:feAA:BBCC, universal/local bit flipped back);
- * null for privacy or stable-random link-locals, which carry no MAC.
- */
-internal fun macFromLinkLocal(address: Inet6Address): String? {
-    val b = address.address
-    if (b.size != 16 || b[0] != 0xFE.toByte() || (b[1].toInt() and 0xC0) != 0x80) return null
-    if (b[11] != 0xFF.toByte() || b[12] != 0xFE.toByte()) return null
-    val mac = byteArrayOf((b[8].toInt() xor 0x02).toByte(), b[9], b[10], b[13], b[14], b[15])
-    return normalizeMacAddress(mac.joinToString(":") { "%02X".format(it) })
-}
-
-internal fun normalizeMacAddress(text: String?): String? {
-    val found = text?.let { MAC_ADDRESS_REGEX.find(it)?.value } ?: return null
-    val mac = found.replace('-', ':').uppercase()
-    return mac.takeIf { it != "02:00:00:00:00:00" && it != "00:00:00:00:00:00" }
 }

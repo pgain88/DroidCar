@@ -100,6 +100,7 @@ class PhoneUiModel {
     /** Animations run only while someone can see the page (foreground, not under the dim overlay). */
     var animationsActive by mutableStateOf(true)
     var pureBlack by mutableStateOf(false)
+    var themeMode by mutableStateOf(io.github.ezn24.droidcar.ui.PhoneTheme.Mode.SYSTEM)
 
     // ---- Hero ----
     var heroPhase by mutableStateOf(HeroPhase.IDLE)

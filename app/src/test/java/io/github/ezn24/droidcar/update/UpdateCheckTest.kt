@@ -15,11 +15,7 @@ class UpdateCheckTest {
         - New issue forms ask for **protocol**, car and the `log`
         - Clearer log lines
 
-        **Full changelog**: https://github.com/ezn24/DroidCar/compare/v1.44.251...v1.44.252
-
-        ## Download and verify
-
-        - APK SHA-256: `03ac297d4b998922daf2662a27b330cdeb4528f7c52bc85c69b57abaae150cec`
+        **Full changelog**: https://example.invalid/compare/v1.44.251...v1.44.252
         """.trimIndent()
 
     @Test
@@ -36,12 +32,6 @@ class UpdateCheckTest {
             "Issue forms for connection problems\n\n• New issue forms ask for protocol, car and the log\n• Clearer log lines",
             UpdateCheck.notesOf(body),
         )
-    }
-
-    @Test
-    fun shaComesFromTheBody() {
-        assertEquals("03ac297d4b998922daf2662a27b330cdeb4528f7c52bc85c69b57abaae150cec", UpdateCheck.sha256Of(body))
-        assertNull(UpdateCheck.sha256Of("no hash here"))
     }
 
     @Test

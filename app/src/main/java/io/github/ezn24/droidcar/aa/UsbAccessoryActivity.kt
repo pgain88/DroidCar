@@ -3,8 +3,8 @@ package io.github.ezn24.droidcar.aa
 import android.app.Activity
 import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
-import android.os.Build
 import android.os.Bundle
+import androidx.core.content.IntentCompat
 
 /**
  * Started by Android when a head unit switches the phone into USB accessory mode as an Android Auto car
@@ -14,12 +14,7 @@ class UsbAccessoryActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val accessory =
-            if (Build.VERSION.SDK_INT >= 33) {
-                intent?.getParcelableExtra(UsbManager.EXTRA_ACCESSORY, UsbAccessory::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                intent?.getParcelableExtra(UsbManager.EXTRA_ACCESSORY)
-            }
+            intent?.let { IntentCompat.getParcelableExtra(it, UsbManager.EXTRA_ACCESSORY, UsbAccessory::class.java) }
         if (accessory != null) AndroidAutoController.onUsbAccessory(this, accessory)
         finish()
     }

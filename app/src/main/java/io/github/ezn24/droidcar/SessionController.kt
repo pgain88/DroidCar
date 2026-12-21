@@ -11,11 +11,9 @@ import io.github.ezn24.droidcar.audio.AudioProfile
 import io.github.ezn24.droidcar.audio.AudioProfileMemory
 import io.github.ezn24.droidcar.audio.AudioSender
 import io.github.ezn24.droidcar.audio.AudioTuning
-import io.github.ezn24.droidcar.audio.EntryEvoAudio
 import io.github.ezn24.droidcar.bt.AdapterMode
 import io.github.ezn24.droidcar.bt.BtProfiles
 import io.github.ezn24.droidcar.bt.BtSessionGate
-import io.github.ezn24.droidcar.bt.CfMotoPolicy
 import io.github.ezn24.droidcar.bt.Iap2BluetoothClient
 import io.github.ezn24.droidcar.bt.Iap2BluetoothServer
 import io.github.ezn24.droidcar.bt.LinkOrderPolicy
@@ -72,17 +70,21 @@ import java.util.concurrent.atomic.AtomicBoolean
 object SessionController {
     // ---- Log buffer (process-wide; Activities subscribe to render it) ----
 
-    private val logLock = Any()
-    private val logBuilder = StringBuilder()
-    private val timestamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    private val logBuffer = SessionLogBuffer()
 
     /** Render callback of the currently attached Activity (receives each newly appended log line, timestamp prefix included); cleared in Activity onDestroy. */
-    @Volatile
-    var logListener: ((String) -> Unit)? = null
+    var logListener: ((String) -> Unit)?
+        get() = logBuffer.listener
+        set(value) {
+            logBuffer.listener = value
+        }
 
     /** "Listen to logs" switch (synced from preferences by the Activity; when off, nothing is collected or rendered). */
-    @Volatile
-    var logEnabled: Boolean = true
+    var logEnabled: Boolean
+        get() = logBuffer.enabled
+        set(value) {
+            logBuffer.enabled = value
+        }
 
     @Volatile
     var appContext: Context? = null
@@ -171,34 +173,38 @@ object SessionController {
         // HID raw log switch (key-map calibration): the static flag is initialized from preferences and must also take effect on a cold process start
         HidNavigation.rawLogEnabled = DisplayPrefs.hidRawLog(appContext!!)
         io.github.ezn24.droidcar.input.KnobFocus.log = ::appendLog
+        if (!callRecoveryHooked) {
+            callRecoveryHooked = true
+            var wasInCall = false
+            io.github.ezn24.droidcar.call.CallState.addListener {
+                val nowInCall = io.github.ezn24.droidcar.call.CallState.current != null
+                if (wasInCall && !nowInCall) {
+                    val ctx = appContext
+                    if (ctx != null &&
+                        (io.github.ezn24.droidcar.util.DevOptionsPrefs.callVoiceAutoRecover(ctx) ||
+                            io.github.ezn24.droidcar.util.DevOptionsPrefs.uconnectHardening(ctx)) &&
+                        videoSender?.isRunning == true
+                    ) {
+                        Bg.run("uconnect-call-recover") {
+                            runCatching { Thread.sleep(600L) }
+                            val keyOk = videoSender?.requestKeyFrame() == true
+                            val hw = io.github.ezn24.droidcar.util.HardwareMonitor.snapshot(ctx).toSummaryLine()
+                            appendLog("UCONNECT: post-call recovery keyframe=$keyOk | $hw")
+                        }
+                    }
+                }
+                wasInCall = nowInCall
+            }
+        }
     }
+
+    @Volatile
+    private var callRecoveryHooked = false
 
     /** Append one log line: logcat + file + process-wide buffer + attached rendering (incremental line pushed directly). Callable from any thread. */
-    fun appendLog(message: String) {
-        // NULs written into the log file make it unopenable in text editors/file managers (the Read tool also treats it as binary),
-        // which wastes a user-submitted log. The fixed-width 0x4301 address field once printed many NULs verbatim
-        // (216 measured, 2026-10-18); they are replaced with a visible placeholder here, which also makes "dirty bytes in the string"
-        // visible in the log instead of hiding as an InetSocketAddress parse failure.
-        val clean = LogCounters.format(if (message.indexOf('\u0000') >= 0) message.replace("\u0000", "␀") else message)
-        android.util.Log.i("CarPlaySender", clean)
-        appContext?.let {
-            DebugFileLog
-                .append(it, clean)
-        }
-        if (!logEnabled) return
-        val line =
-            synchronized(logLock) {
-                val stamped = '[' + timestamp.format(Date()) + "] " + clean + '\n'
-                logBuilder.append(stamped)
-                if (logBuilder.length > 40_000) logBuilder.delete(0, logBuilder.length - 20_000)
-                stamped
-            }
-        // Incremental lines go straight to the UI: previously every line did toString on the whole buffer and then setText on the full text,
-        // which amplified load on the UI thread and GC under high-frequency logs (touch/frames)
-        logListener?.invoke(line)
-    }
+    fun appendLog(message: String) = logBuffer.append(appContext, message)
 
-    fun logText(): String = synchronized(logLock) { logBuilder.toString() }
+    fun logText(): String = logBuffer.text()
 
     /**
      * Dispatch a system media key (AudioManager routes it globally to the currently active media session, no permission needed).
@@ -291,9 +297,7 @@ object SessionController {
      * with incremental appendConsole an empty string means appending an empty line and the UI stays put (root cause of
      * "the clear button does nothing", 2026-10-16). Do not restore that call: an empty string cannot be told apart from a real log line.
      */
-    fun clearLog() {
-        synchronized(logLock) { logBuilder.setLength(0) }
-    }
+    fun clearLog() = logBuffer.clear()
 
     // ---- Session objects (process-wide ownership; unaffected by Activity recreation) ----
 
@@ -447,6 +451,27 @@ object SessionController {
         val call = io.github.ezn24.droidcar.call.CallState.current
         val phase = call?.phase
         appendLog("EVENT: head-unit phone key usage=0x%02x call=%s".format(usage, phase ?: "none"))
+        val button = io.github.ezn24.droidcar.input.VehicleButton.fromPhoneUsage(usage)
+        if (button != null) {
+            val consumed =
+                io.github.ezn24.droidcar.input.VehicleButtonPrefs.dispatch(
+                    context = context.applicationContext,
+                    button = button,
+                    source = "HID-Phone",
+                    rawDetail = "usage=0x%02x".format(usage),
+                    onMediaKey = ::dispatchMediaKey,
+                    onNavKey = ::injectNavigationKey,
+                    onVoice = {
+                        io.github.ezn24.droidcar.input.VehicleButtonPrefs.triggerVoiceAssistant(
+                            context = context.applicationContext,
+                            onDefaultVoice = { io.github.ezn24.droidcar.audio.CarMicController.onVoiceButton() },
+                            log = ::appendLog,
+                        )
+                    },
+                    log = ::appendLog,
+                )
+            if (consumed) return
+        }
         if (call == null) return
         val app = context.applicationContext
         val ringing = phase == io.github.ezn24.droidcar.call.CallState.Phase.RINGING
@@ -541,10 +566,6 @@ object SessionController {
      */
     fun onSenderLinkClosed() {
         if (videoSender?.isRunning == true) return
-        if (!connectCancelled && currentClient?.keepCfMotoHandoff == true) {
-            appendLog("CFMOTO: Bluetooth closed after pair-verify, keeping WiFi network=${wifiConnector?.currentNetwork}")
-            return
-        }
         if (sessionStarting.compareAndSet(true, false)) {
             connectCancelled = true
             appendLog(
@@ -612,7 +633,6 @@ object SessionController {
         failedRoundEndpoint = null
         synchronized(inviteLock) {
             inviteRestarts = 0
-            streamRebuilds = 0
         }
     }
 
@@ -624,10 +644,7 @@ object SessionController {
      * a new invitation 18-20 s later that succeeds).
      */
     private fun onCarInvite() {
-        if (videoSender?.isRunning == true) {
-            onInviteWhileStreaming()
-            return
-        }
+        if (videoSender?.isRunning == true) return
         val endpoint = failedRoundEndpoint ?: return
         if (sessionStarting.get()) return
         // User cancel / disconnect stops these
@@ -650,42 +667,6 @@ object SessionController {
     @Volatile
     private var streamingSince = 0L
 
-    /** Until then a local end of the stream is a rebuild, not the end of the connection. */
-    @Volatile
-    private var rebuildUntil = 0L
-
-    /**
-     * VW head units ask for a new session with an invitation while we stream; ignored, they end it about 18 s later (VW4131,
-     * VW4211 in wangxso/mcarplay; the Tiguan of issue #2 sent one a second). Only for them: others repeat invitations for no
-     * reason. The rebuild itself brings new invitations, hence the gap.
-     */
-    private fun onInviteWhileStreaming() {
-        val endpoint = streamingEndpoint ?: return
-        if (!io.github.ezn24.droidcar.airplay.TunnelPolicy.isVw(
-                io.github.ezn24.droidcar.iap2.HeadUnitIdentity.last
-                    .orEmpty(),
-            )
-        ) {
-            return
-        }
-        val now = android.os.SystemClock.elapsedRealtime()
-        synchronized(inviteLock) {
-            if (streamingSince == 0L || now - streamingSince < STREAM_INVITE_GAP_MS) return
-            if (streamRebuilds >= INVITE_RESTARTS_MAX || now - lastInviteRestartAt < STREAM_REBUILD_GAP_MS) return
-            lastInviteRestartAt = now
-            streamRebuilds++
-        }
-        appendLog(">>> head unit invites while we are streaming (VW: it wants a new session) - rebuilding it")
-        rebuildUntil = now + 5_000L
-        retireSession()
-        onCarPlayEndpoint(endpoint, "head-unit invitation while streaming")
-    }
-
-    private var streamRebuilds = 0
-
-    /** Invitations of the connection phase still trickle in when the stream starts. */
-    private const val STREAM_INVITE_GAP_MS = 4_000L
-    private const val STREAM_REBUILD_GAP_MS = 15_000L
     private const val INVITE_RESTART_GAP_MS = 5_000L
     private const val INVITE_RESTARTS_MAX = 5
 
@@ -719,8 +700,6 @@ object SessionController {
     // /info is read after SETUP. Bind the Bluetooth identity to the hotspot that supplied it.
     private data class HotspotProfile(
         val ssid: String,
-        val bike: Boolean,
-        val mguUuid: String?,
         val recheckWifi: Boolean,
         val peer: String?,
         val credentials: Iap2SenderSession.WifiConfiguration,
@@ -729,25 +708,15 @@ object SessionController {
     @Volatile
     private var hotspotProfile: HotspotProfile? = null
 
-    /**
-     * Our `_carplay-ctrl._tcp` advertisement on the car's network, for the invitation. The CFMOTO names its address in
-     * 0x4301 and slipstream then advertises nothing (issue #1), so it is taken down there.
-     */
+    /** Our `_carplay-ctrl._tcp` advertisement on the car's network, for the invitation. */
     private fun advertiseCtrl(
         ssid: String,
         force: Boolean = false,
         network: android.net.Network? = null,
     ) {
         val advertiser = ctrlAdvertiser ?: return
-        if (!isBikeHotspot(ssid)) {
-            advertiser.ensureForNetwork(ssid, force, network)
-        } else if (advertiser.port > 0) {
-            appendLog("CTRL: the bike named its address - no advertisement on its hotspot")
-            advertiser.stop()
-        }
+        advertiser.ensureForNetwork(ssid, force, network)
     }
-
-    private fun isBikeHotspot(ssid: String): Boolean = hotspotProfile?.let { it.ssid == ssid && it.bike } == true
 
     /** Attached-UI hook: on SSID change, tells the current Activity to backfill the input field (nullable). */
     @Volatile
@@ -1053,12 +1022,8 @@ object SessionController {
         byCar: Boolean = false,
     ) {
         startedByCar = byCar
-        // A CarLife head unit is drawing the launcher: the virtual displays and audio capture are taken
-        if (io.github.ezn24.droidcar.carlife.CarLifeController.streaming ||
-            io.github.ezn24.droidcar.iccoa.IccoaController.streaming ||
-            io.github.ezn24.droidcar.aa.AndroidAutoController.streaming
-        ) {
-            appendLog("SESSION: a CarLife / ICCOA / Android Auto projection is running, not starting CarPlay")
+        if (io.github.ezn24.droidcar.aa.AndroidAutoController.streaming) {
+            appendLog("SESSION: Android Auto projection is running, not starting CarPlay")
             return
         }
         connectCancelled = false
@@ -1081,14 +1046,6 @@ object SessionController {
                 "BT: the phone's own Android Auto is installed and enabled - a car that decides at pairing between CarPlay " +
                     "and Android Auto may take this phone for an Android Auto phone",
             )
-        }
-        if (protocol.carLife) {
-            io.github.ezn24.droidcar.carlife.CarLifeController
-                .start(context)
-        }
-        if (protocol.carLink) {
-            io.github.ezn24.droidcar.iccoa.IccoaController
-                .start(context)
         }
         if (protocol.androidAuto) {
             io.github.ezn24.droidcar.aa.AndroidAutoController
@@ -1135,13 +1092,7 @@ object SessionController {
         if (protocol.carPlay) publishedForPairing = false else endPublishForPairing()
         if (!protocol.carPlay) {
             // No CarPlay this time: no ctrl advertisement, no iAP2 Bluetooth; the chosen protocol waits for its head unit
-            val name =
-                when {
-                    protocol.androidAuto -> "Android Auto"
-                    protocol.carLife -> "CarLife"
-                    protocol.carLink -> "CarLink"
-                    else -> protocol.name
-                }
+            val name = if (protocol.androidAuto) "Android Auto" else protocol.name
             phaseHint = UiStrings.format(R.string.phase_waiting_other_protocol, name)
             return
         }
@@ -1282,16 +1233,6 @@ object SessionController {
         }
         val hadProjection = CarPlayService.mediaProjection != null
         if (!keepOtherProtocols) otherProtocolWaiting = false
-        // CarLife follows the same connect / disconnect switch; an internal CarPlay teardown leaves a running
-        // CarLife projection alone
-        if (!keepOtherProtocols && (byUser || !io.github.ezn24.droidcar.carlife.CarLifeController.streaming)) {
-            io.github.ezn24.droidcar.carlife.CarLifeController
-                .stop()
-        }
-        if (!keepOtherProtocols && (byUser || !io.github.ezn24.droidcar.iccoa.IccoaController.streaming)) {
-            io.github.ezn24.droidcar.iccoa.IccoaController
-                .stop()
-        }
         if (!keepOtherProtocols && (byUser || !io.github.ezn24.droidcar.aa.AndroidAutoController.streaming)) {
             io.github.ezn24.droidcar.aa.AndroidAutoController
                 .stop()
@@ -1372,9 +1313,7 @@ object SessionController {
 
     private fun projecting() =
         isStreaming() ||
-            io.github.ezn24.droidcar.aa.AndroidAutoController.streaming ||
-            io.github.ezn24.droidcar.iccoa.IccoaController.streaming ||
-            io.github.ezn24.droidcar.carlife.CarLifeController.streaming
+            io.github.ezn24.droidcar.aa.AndroidAutoController.streaming
 
     /**
      * Session enters "real screen-off": hardware power-off of the physical main screen while the system stays awake and virtual displays keep producing frames.
@@ -1504,10 +1443,14 @@ object SessionController {
         streamW: Int,
         streamH: Int,
     ): VisibleArea.Rect {
-        val insets = VisibleArea.Insets()
+        val insets =
+            appContext?.let {
+                io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile
+                    .safeInsets(it)
+            } ?: VisibleArea.Insets()
         val rect = VisibleArea.inStream(setup.visibleArea, insets, setup.displayWidth, setup.displayHeight, streamW, streamH)
         if (rect.width < streamW || rect.height < streamH) {
-            appendLog("DISPLAY: covered edges left out, picture $rect of ${streamW}x$streamH (car ${setup.visibleArea}, settings $insets)")
+            appendLog("DISPLAY: covered edges left out, picture $rect of ${streamW}x$streamH (car ${setup.visibleArea}, safeArea=$insets)")
         }
         return rect
     }
@@ -1541,7 +1484,6 @@ object SessionController {
                 height = height,
                 targetFps = fps,
                 log = { line -> appendLog("ALT $line") },
-                chairPlay = client.isChairPlay(),
                 keepAliveWithStats = setup.keepAliveSendStatsAsBody,
             )
         if (!sender.openDataPort()) {
@@ -1558,7 +1500,7 @@ object SessionController {
             io.github.ezn24.droidcar.render.AltScreenOutput
                 .set(
                     io.github.ezn24.droidcar.render.AltScreenOutput
-                        .Target(surface, width, height, fps, sender.flow?.let { it::blocked }),
+                        .Target(surface, width, height, fps),
                 )
         }
         appendLog("ALT: alt screen ${width}x$height@$fps shows the map display")
@@ -1708,8 +1650,6 @@ object SessionController {
         hotspotProfile =
             HotspotProfile(
                 wifi.ssid,
-                wifi.bike && LinkOrderPolicy.isCfMoto(wifi.ssid) && !AdapterMode.active,
-                wifi.mguUuid?.takeUnless { AdapterMode.active },
                 wifi.recheckWifi && !AdapterMode.active,
                 peer,
                 wifi.copy(passphrase = ""),
@@ -1787,67 +1727,14 @@ object SessionController {
     private fun reusableCarWifi(ssid: String): Network? {
         if (boundCarSsid != ssid) return null
         val network = wifiConnector?.currentNetwork ?: return null
-        if (!recheckWifi(ssid) && !LinkOrderPolicy.isCfMoto(ssid)) return network
+        if (!recheckWifi(ssid)) return network
         val cm = CarNetwork.connectivity
         val link = cm?.getLinkProperties(network)
         val valid =
             cm?.getNetworkCapabilities(network)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true &&
-                link?.interfaceName != null &&
-                (!isBikeHotspot(ssid) || CfMotoPolicy.usableLink(link.interfaceName, link.linkAddresses.map { it.address }))
+                link?.interfaceName != null
         if (!valid) appendLog("WIFI: stale hotspot network $network, requesting a new binding")
         return network.takeIf { valid }
-    }
-
-    /** A dead network invalidates both RTSP sockets. Request the exact bike hotspot once, keeping its
-     * callback registered across pairing instead of binding whichever Wi-Fi became the default. */
-    private fun requestBikeNetwork(client: AirPlayClient): Boolean {
-        val ep = client.currentEndpoint
-        val connector = wifiConnector ?: return false
-
-        fun cancelled() = connectCancelled || client.cancelled || currentClient !== client || connector !== wifiConnector
-        synchronized(wifiBindLock) {
-            if (cancelled() || !LinkOrderPolicy.isCfMoto(ep.ssid)) return false
-            if (boundCarSsid != null && boundCarSsid != ep.ssid) return false
-            appendLog("CFMOTO: event network lost, replacing binding ${connector.currentNetwork} with a bike-specific request")
-            boundCarSsid = null
-            val result =
-                connector.joinCarPlayNetwork(
-                    ssid = ep.ssid,
-                    passphrase = ep.passphrase,
-                    securityType = ep.securityType,
-                    timeoutMillis = 5_000L,
-                    isCancelled = ::cancelled,
-                    requireReady = isBikeHotspot(ep.ssid),
-                )
-            if (cancelled() || result !is WifiCarPlayConnector.JoinResult.Joined) return false
-            boundCarSsid = ep.ssid
-            val live = reusableCarWifi(ep.ssid)
-            if (live == null || live != result.network) {
-                appendLog("CFMOTO: replacement network ${result.network} no longer available")
-                boundCarSsid = null
-                connector.release()
-                return false
-            }
-            appendLog("CFMOTO: event recovery bound network=$live, restarting AirPlay with fresh keys")
-            return true
-        }
-    }
-
-    private fun recoverCfMotoWifi(client: AirPlayClient): Boolean {
-        val ep = client.currentEndpoint
-        if (!LinkOrderPolicy.isCfMoto(ep.ssid)) return false
-        synchronized(wifiBindLock) {
-            if (currentClient !== client || client.cancelled || connectCancelled) return false
-            if (boundCarSsid != null && boundCarSsid != ep.ssid) return false
-            boundCarSsid = null
-            wifiConnector?.release()
-        }
-        val wifi = ep.wifiConfiguration()
-        if (joinCarWifi(wifi, shellWifiReady()) !is WifiCarPlayConnector.JoinResult.Joined) return false
-        if (currentClient !== client || client.cancelled || connectCancelled) return false
-        val network = reusableCarWifi(ep.ssid) ?: return false
-        appendLog("CFMOTO: recovered WiFi network $network, retrying AirPlay")
-        return true
     }
 
     /**
@@ -2013,16 +1900,6 @@ object SessionController {
                 if (existing != null) {
                     appendLog("WIFI: app-specific network already in place - skipping duplicate join")
                     WifiCarPlayConnector.JoinResult.Joined(existing)
-                } else if (isBikeHotspot(wifi.ssid)) {
-                    appendLog("CFMOTO: requesting scoped Wi-Fi before AirPlay")
-                    connector.joinCarPlayNetwork(
-                        ssid = wifi.ssid,
-                        passphrase = wifi.passphrase,
-                        securityType = wifi.securityType,
-                        timeoutMillis = 12_000L,
-                        isCancelled = { connectCancelled || !isBikeHotspot(wifi.ssid) },
-                        requireReady = true,
-                    )
                 } else {
                     // Probe first (upstream shaonialife/cardeck 9d31800): when the system is already on the car hotspot
                     // (saved network, manual join) the specifier sits pending for its whole 5 s first window on some
@@ -2048,7 +1925,7 @@ object SessionController {
             appendLog(
                 ">>> WiFi joined the head-unit hotspot (app-specific network), ctrl advertisement re-registered, waiting for the head unit's ctrl invitation",
             )
-        } else if (!connectCancelled && !isBikeHotspot(wifi.ssid)) {
+        } else if (!connectCancelled) {
             appendLog("WIFI: app-specific network join did not succeed (${result.javaClass.simpleName})")
             // Fallback: when the system has this hotspot saved it may already have connected to it globally - with a hanging specifier
             // this shortcut is the steadiest (on-device 2026-10-22: user chose "keep system network" +
@@ -2602,7 +2479,6 @@ object SessionController {
             val invite = advertiser?.lastInviteAt ?: 0L
             val invitedAt =
                 if (recheckWifi(ssid) &&
-                    !isBikeHotspot(ssid) &&
                     advertiser?.lastInviteNetwork != null &&
                     advertiser.lastInviteNetwork != wifiConnector?.currentNetwork
                 ) {
@@ -2708,9 +2584,7 @@ object SessionController {
                     loaded
                 }
             val candidates = client.audioCandidates(preferCompat = audioPreferCompat)
-            val entryEvo = EntryEvoAudio.matches(client.receiverModel())
-            val remembered = AudioProfileMemory.order(candidates, entry)
-            val ordered = if (entryEvo) EntryEvoAudio.prefer48(remembered, entry.rejected) else remembered
+            val ordered = AudioProfileMemory.order(candidates, entry)
             if (ordered.isEmpty()) {
                 appendLog("AUDIO: no usable audio tier (candidates=${candidates.map { it.label }}) - video only")
                 return false
@@ -2765,14 +2639,6 @@ object SessionController {
                     codec = profile.codec,
                     streamType = profile.streamType,
                     adtsFrames = tuning.adts,
-                    entryEvoClock = entryEvo && EntryEvoAudio.isMedia(profile),
-                    guardVwCapture =
-                        !AdapterMode.active &&
-                            (
-                                HeadUnitProfile.identify(null, client.receiverModel()) == HeadUnitProfile.VW3260 ||
-                                    client.selectedProfile() == HeadUnitProfile.VW3260
-                            ),
-                    onUnderrun = client.compatibility?.takeIf { it.family == CarFamily.VW }?.let { c -> { c.audioFault = true } },
                     // Sync-packet target port: delivered by the head unit in the SETUP reply. Without it there is no RTP<->NTP anchor,
                     // The receiver can only "guess by arrival time", and strict implementations simply do not schedule playback (measured 2026-10-20).
                     controlPort = audio.controlPort,
@@ -3341,10 +3207,7 @@ object SessionController {
         // would only return results from the old network (previously masked by resolveEndpointHost's internal retry, wasting several seconds).
         // After binding, three things run in parallel: re-register the ctrl advertisement for the new network, background-discover _airplay._tcp,
         // and wait for the head unit's ctrl invitation (the authoritative signal that the head unit has discovered us).
-        fun continueWithNetwork(
-            bound: Boolean,
-            eventRetry: Boolean = false,
-        ) {
+        fun continueWithNetwork(bound: Boolean) {
             if (!bound) {
                 phaseHint = UiStrings.format(R.string.phase_31, endpoint.ssid)
                 appendLog(
@@ -3366,7 +3229,6 @@ object SessionController {
                 endpoint.airPlayPort > 0 && EndpointHosts.hasUsable(endpoint.ipAddresses)
             Bg.run("airplay-pairing") {
                 var roundClient: AirPlayClient? = null
-                var restartOnBikeNetwork = false
                 try {
                     if (connectCancelled) {
                         appendLog("AIRPLAY: user cancelled - aborting pairing")
@@ -3401,20 +3263,6 @@ object SessionController {
                         return@run
                     }
 
-                    val hotspot = hotspotProfile?.takeIf { it.ssid == effectiveEndpoint.ssid }
-                    val compatibility =
-                        hotspot?.peer?.takeIf { it == BtSessionGate.lastPeerAddress && !AdapterMode.active }?.let { address ->
-                            CarCompatibility.begin(
-                                context,
-                                address,
-                                hotspot.credentials.carMaker,
-                                hotspot.credentials.carModel,
-                                io.github.ezn24.droidcar.bt.LinkOrders
-                                    .workedBefore(context, address),
-                                ::appendLog,
-                            )
-                        }
-
                     fun newClient() =
                         AirPlayClient(
                             effectiveEndpoint,
@@ -3423,12 +3271,6 @@ object SessionController {
                             // Link generation: the BT-side 0x1D01 profile has decided it (CLASSIC_MIB3/EVENT_LINK),
                             // and the MIB3 arming in the AirPlay phase dispatches the marker strategy from it (generation-based refactor, 2026-10-23)
                             linkGeneration = senderLinkGeneration(),
-                            mguUuid =
-                                hotspot?.mguUuid
-                                    ?: hotspot?.credentials?.candidateUuid?.takeIf {
-                                        compatibility?.attempt == HeadUnitProfile.BMW_MGU_35_P
-                                    },
-                            scopedBike = isBikeHotspot(effectiveEndpoint.ssid),
                             headUnit =
                                 io.github.ezn24.droidcar.iap2.HeadUnitIdentity.last
                                     .orEmpty(),
@@ -3455,10 +3297,6 @@ object SessionController {
                                 )
                             },
                         ).also { created ->
-                            created.compatibility = compatibility
-                            if (!eventRetry && LinkOrderPolicy.isCfMoto(effectiveEndpoint.ssid)) {
-                                created.recoverCfMotoWifi = { recoverCfMotoWifi(created) }
-                            }
                             // Head-unit media keys (iAP2 0x6802 path): previous/next track on the steering wheel / panel.
                             // Attached here rather than at the call site, so it is also hooked up when a reconnect rebuilds the client.
                             created.onMediaKey = { keyCode ->
@@ -3471,19 +3309,6 @@ object SessionController {
                             // if declared only once early in the session, the second control session resets the head unit's resource arbitration,
                             // and the head unit stays healthy throughout yet never switches to the CarPlay picture).
                             created.onTunnelControlSessionComplete = {
-                                if (currentClient === created && !created.cancelled) compatibility?.control = true
-                                val startup = created.projectionStartup
-                                if (startup?.markReady(controlComplete = true) == true) {
-                                    Bg.run("projection-connected") {
-                                        if (currentClient === created &&
-                                            !created.cancelled &&
-                                            created.projectionStartup === startup &&
-                                            videoSender?.isRunning == true
-                                        ) {
-                                            carPlayConnected(context)
-                                        }
-                                    }
-                                }
                                 scheduleModesReclaim(created)
                             }
                             // Wireless CarPlay adapter: re-prime the decoder when the box brings
@@ -3648,18 +3473,13 @@ object SessionController {
                             currentSharedSecret = sessionKey
                             currentAudioHost =
                                 client.activeHost ?: EndpointHosts.candidates(client.currentEndpoint.ipAddresses).firstOrNull()
-                            val bikeHandoff = client.keepCfMotoHandoff
-
-                            fun attachCarMic() {
-                                // Head-unit microphone auto-switch (when an app is recording): /info was cached during the handshake, so availability can be judged here
-                                io.github.ezn24.droidcar.audio.CarMicController.attach(
-                                    client = client,
-                                    sharedSecret = sessionKey,
-                                    ownPackage = context.packageName,
-                                    mediaStreamType = { activeAudioProfile?.streamType },
-                                )
-                            }
-                            if (!bikeHandoff) attachCarMic()
+                            // Head-unit microphone auto-switch (when an app is recording): /info was cached during the handshake, so availability can be judged here
+                            io.github.ezn24.droidcar.audio.CarMicController.attach(
+                                client = client,
+                                sharedSecret = sessionKey,
+                                ownPackage = context.packageName,
+                                mediaStreamType = { activeAudioProfile?.streamType },
+                            )
                             client.connectEventChannel(sessionKey, setup) { command ->
                                 when (command["type"]) {
                                     "hidSendReport" -> {
@@ -3735,16 +3555,74 @@ object SessionController {
                                                 null
                                             }
                                         if (navKeys.isNotEmpty()) {
-                                            navKeys.forEach(::injectNavigationKey)
+                                            navKeys.forEach { nk ->
+                                                val vb = io.github.ezn24.droidcar.input.VehicleButton.fromNavKey(nk)
+                                                val handled =
+                                                    vb != null &&
+                                                        io.github.ezn24.droidcar.input.VehicleButtonPrefs.dispatch(
+                                                            context = context.applicationContext,
+                                                            button = vb,
+                                                            source = "HID-Knob",
+                                                            rawDetail = "${HidNavigation.nameOf(nk)} (uuid=$uuid)",
+                                                            onMediaKey = ::dispatchMediaKey,
+                                                            onNavKey = ::injectNavigationKey,
+                                                            onVoice = { io.github.ezn24.droidcar.audio.CarMicController.onVoiceButton() },
+                                                            log = ::appendLog,
+                                                        )
+                                                if (!handled) injectNavigationKey(nk)
+                                            }
                                             appendLog(
                                                 "EVENT: knob/navigation key " +
                                                     navKeys.joinToString("+") { HidNavigation.nameOf(it) } +
                                                     " (uuid=$uuid)",
                                             )
                                         } else if (consumerUsage != null) {
+                                            val vb = io.github.ezn24.droidcar.input.VehicleButton.fromConsumerUsage(consumerUsage)
+                                            val customHandled =
+                                                vb != null &&
+                                                    io.github.ezn24.droidcar.input.VehicleButtonPrefs.dispatch(
+                                                        context = context.applicationContext,
+                                                        button = vb,
+                                                        source = "HID-Consumer",
+                                                        rawDetail = "${ConsumerKeys.nameOf(consumerUsage)} (0x%02x)".format(consumerUsage),
+                                                        onMediaKey = ::dispatchMediaKey,
+                                                        onNavKey = ::injectNavigationKey,
+                                                        onVoice = { io.github.ezn24.droidcar.audio.CarMicController.onVoiceButton() },
+                                                        log = ::appendLog,
+                                                    )
                                             val keyCode = ConsumerKeys.keyCodeFor(consumerUsage)
-                                            if (keyCode != 0) {
-                                                dispatchMediaKey(keyCode)
+                                            if (customHandled) {
+                                                // Custom mapping already executed and logged
+                                            } else if (keyCode != 0) {
+                                                if (keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+                                                    keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+                                                    keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
+                                                ) {
+                                                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                                                    val dir =
+                                                        when (keyCode) {
+                                                            KeyEvent.KEYCODE_VOLUME_UP -> android.media.AudioManager.ADJUST_RAISE
+                                                            KeyEvent.KEYCODE_VOLUME_DOWN -> android.media.AudioManager.ADJUST_LOWER
+                                                            else -> android.media.AudioManager.ADJUST_TOGGLE_MUTE
+                                                        }
+                                                    am?.adjustStreamVolume(
+                                                        android.media.AudioManager.STREAM_MUSIC,
+                                                        dir,
+                                                        android.media.AudioManager.FLAG_SHOW_UI,
+                                                    )
+                                                } else if (keyCode == KeyEvent.KEYCODE_VOICE_ASSIST) {
+                                                    Bg.run("car-voice-button") {
+                                                        io.github.ezn24.droidcar.input.VehicleButtonPrefs.triggerVoiceAssistant(
+                                                            context = context.applicationContext,
+                                                            onDefaultVoice = { io.github.ezn24.droidcar.audio.CarMicController.onVoiceButton() },
+                                                            log = ::appendLog,
+                                                        )
+                                                    }
+                                                } else if (keyCode == KeyEvent.KEYCODE_HOME || keyCode == KeyEvent.KEYCODE_BACK) {
+                                                    injectNavigationKey(keyCode)
+                                                } else {
+                                                    dispatchMediaKey(keyCode)
+                                                }
                                                 appendLog(
                                                     "EVENT: head-unit media key ${ConsumerKeys.nameOf(consumerUsage)}" +
                                                         " (uuid=$uuid usage=0x%02x → keyCode=$keyCode)"
@@ -3823,11 +3701,61 @@ object SessionController {
                                             ((command["params"] as? Map<*, *>)?.get("siriAction") as? Number)?.toInt()
                                         val previous = lastSiriAction
                                         lastSiriAction = action
+                                        val nowMs = android.os.SystemClock.uptimeMillis()
+                                        val defaultVoice: () -> Unit = {
+                                            io.github.ezn24.droidcar.input.VehicleButtonPrefs.triggerVoiceAssistant(
+                                                context = context.applicationContext,
+                                                onDefaultVoice = { io.github.ezn24.droidcar.audio.CarMicController.onVoiceButton() },
+                                                log = ::appendLog,
+                                            )
+                                        }
                                         appendLog("EVENT: head-unit voice key requestSiri siriAction=$action")
+                                        if (action == 2 || action == 1) {
+                                            siriDownAtMs = nowMs
+                                        }
                                         if (action == null || action == 2 || (action == 3 && previous == 1)) {
-                                            Bg.run("car-voice-button") {
-                                                io.github.ezn24.droidcar.audio.CarMicController
-                                                    .onVoiceButton()
+                                            val handled =
+                                                io.github.ezn24.droidcar.input.VehicleButtonPrefs.dispatch(
+                                                    context = context.applicationContext,
+                                                    button = io.github.ezn24.droidcar.input.VehicleButton.VOICE,
+                                                    source = "CarPlay-Siri",
+                                                    rawDetail = "siriAction=$action",
+                                                    onMediaKey = ::dispatchMediaKey,
+                                                    onNavKey = ::injectNavigationKey,
+                                                    onVoice = defaultVoice,
+                                                    log = ::appendLog,
+                                                )
+                                            if (!handled) {
+                                                Bg.run("car-voice-button") {
+                                                    defaultVoice()
+                                                    if (io.github.ezn24.droidcar.util.DevOptionsPrefs.callVoiceAutoRecover(context)) {
+                                                        runCatching { Thread.sleep(450L) }
+                                                        videoSender?.requestKeyFrame()
+                                                    }
+                                                }
+                                            }
+                                        } else if (action == 3) {
+                                            val heldMs = if (siriDownAtMs > 0L) nowMs - siriDownAtMs else 0L
+                                            siriDownAtMs = 0L
+                                            if (heldMs >= 600L) {
+                                                io.github.ezn24.droidcar.input.VehicleButtonPrefs.dispatchLong(
+                                                    context = context.applicationContext,
+                                                    button = io.github.ezn24.droidcar.input.VehicleButton.VOICE,
+                                                    source = "CarPlay-Siri",
+                                                    rawDetail = "longPress=${heldMs}ms",
+                                                    onMediaKey = ::dispatchMediaKey,
+                                                    onNavKey = ::injectNavigationKey,
+                                                    onVoice = defaultVoice,
+                                                    log = ::appendLog,
+                                                )
+                                            }
+                                            if (io.github.ezn24.droidcar.util.DevOptionsPrefs.uconnectHardening(context)) {
+                                                // Uconnect 5 stability: request a fresh IDR frame when voice command button releases
+                                                Bg.run("uconnect-voice-recover") {
+                                                    runCatching { Thread.sleep(300L) }
+                                                    val ok = videoSender?.requestKeyFrame() == true
+                                                    appendLog("UCONNECT: post-voice keyframe recovery=$ok")
+                                                }
                                             }
                                         }
                                     }
@@ -3899,18 +3827,6 @@ object SessionController {
                                         )
                                 }
                             }
-                            if (bikeHandoff) {
-                                if (client.eventNetworkLost) {
-                                    val active = !connectCancelled && !client.cancelled && currentClient === client
-                                    if (CfMotoPolicy.retryEvent(endpoint.ssid, client.currentEndpoint.ssid, active, eventRetry)) {
-                                        restartOnBikeNetwork = requestBikeNetwork(client)
-                                    }
-                                    if (!restartOnBikeNetwork) appendLog("CFMOTO: event network unavailable, stopping this attempt")
-                                    return@run
-                                }
-                                if (connectCancelled || client.cancelled || currentClient !== client) return@run
-                                attachCarMic()
-                            }
                             // Resource declaration (must): a real car answers a screen-stream SETUP with undeclared resources by 400 outright
                             client.assertModes()
 
@@ -3971,35 +3887,49 @@ object SessionController {
                                                     .scalePercent(it)
                                             } ?: 100
                                     val scale = scalePct / 100f
-                                    // After scaling, round down to an even number (H.264 requirement): the virtual display / compositor / encoder
-                                    // must all share one size, so it is aligned at the source (VideoSender also has a fallback)
+                                    val ramProfile =
+                                        appContext?.let {
+                                            io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile
+                                                .resolve(it, setup.displayWidth, setup.displayHeight)
+                                        } ?: io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.AUTO
+                                    val baseW = if (ramProfile != io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.AUTO &&
+                                        appContext?.let { io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.selected(it) } != io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.AUTO
+                                    ) ramProfile.widthPx else setup.displayWidth
+                                    val baseH = if (ramProfile != io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.AUTO &&
+                                        appContext?.let { io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.selected(it) } != io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.AUTO
+                                    ) ramProfile.heightPx else setup.displayHeight
+                                    // After scaling, round down to an even number (H.264 requirement)
                                     val streamW =
-                                        ((setup.displayWidth * scale).toInt().coerceAtLeast(320) / 2) * 2
+                                        ((baseW * scale).toInt().coerceAtLeast(320) / 2) * 2
                                     val streamH =
-                                        ((setup.displayHeight * scale).toInt().coerceAtLeast(180) / 2) * 2
-                                    // Frame rate follows the head unit: the setting is only an upper limit (default 60), the receiver's
-                                    // /info maxFPS caps it (2026-11-26; it used to be a fixed 30 / 60 choice)
+                                        ((baseH * scale).toInt().coerceAtLeast(180) / 2) * 2
+                                    val devFpsCap =
+                                        appContext?.let { io.github.ezn24.droidcar.util.DevOptionsPrefs.fpsCap(it) } ?: 60
+                                    val thermalCap =
+                                        appContext?.let { ctx ->
+                                            if (io.github.ezn24.droidcar.util.DevOptionsPrefs.thermalThrottle(ctx)) {
+                                                io.github.ezn24.droidcar.util.HardwareMonitor.snapshot(ctx).recommendedMaxFps
+                                            } else {
+                                                60
+                                            }
+                                        } ?: 60
                                     val fps =
                                         minOf(
                                             appContext?.let { DisplayPrefs.fps(it) } ?: 60,
                                             setup.maxFps.coerceIn(24, 60),
+                                            devFpsCap,
+                                            thermalCap,
                                         )
-                                    // Only the current round may go on to video. Several invitations once had three rounds reach
-                                    // the screen SETUP within 0.5 s (ChairPlay, 2026-12-16): each started an encoder and built
-                                    // the car screen at the same time, one crashed on a zero-width dock, and another's displays
-                                    // were never released. A round a newer one replaced closes its own connection without a
-                                    // TEARDOWN, which could end the current round's session on the car.
                                     if (connectCancelled || client.cancelled || currentClient !== client) {
                                         appendLog("AIRPLAY: a newer round took over - this one stops before video")
                                         client.cancelled = true
                                         client.release()
                                         return@run
                                     }
-                                    appendLog("VIDEO: frame rate $fps (head unit max ${setup.maxFps})")
+                                    appendLog(
+                                        "VIDEO: frame rate $fps (head unit max ${setup.maxFps}, devCap=$devFpsCap, thermalCap=$thermalCap)",
+                                    )
                                     activeScalePercent = scalePct
-                                    // Head-unit touch is in the advertised view coordinate system (e.g. 1160x540) while the stream is scaled
-                                    // proportionally (e.g. 1450x674) - it must be mapped before injection, otherwise taps drift
-                                    // Edges the car covers with its own things stay black; the launcher gets the rest
                                     val visible = visibleStreamArea(setup, streamW, streamH)
                                     TouchRouter
                                         .setCoordinateScale(
@@ -4008,32 +3938,17 @@ object SessionController {
                                             streamW,
                                             streamH,
                                             visible.takeIf { it.width < streamW || it.height < streamH },
-                                            setup.advisoryArea?.let {
-                                                VisibleArea.inStream(
-                                                    it,
-                                                    VisibleArea.Insets(),
-                                                    setup.displayWidth,
-                                                    setup.displayHeight,
-                                                    streamW,
-                                                    streamH,
-                                                )
-                                            },
+                                            null,
                                         )
                                     appendLog(
-                                        "DISPLAY: stream ${setup.displayWidth}x${setup.displayHeight} → " +
+                                        "DISPLAY: profile=${ramProfile.shortLabel} stream ${setup.displayWidth}x${setup.displayHeight} → " +
                                             "${streamW}x$streamH ($scalePct%) @${fps}fps",
                                     )
                                     pendingVideoW = streamW
                                     pendingVideoH = streamH
-                                    // The dock screen density scales with the canvas short side (design baseline 1160x540@420dpi,
-                                    // design base 1160x540 @ 420 dpi, dock 48dp=126px): on high-resolution
-                                    // head units (bench 2320x1080 = 2x) the dock text/icons scale up in the same proportion as on the Audi
-                                    // - it used to be fixed at 420dpi, so the dock looked half-size relative to the canvas (2026-10-17).
-                                    // Capped at 4x (4K-class canvas).
                                     pendingVideoDensity =
-                                        (420f * minOf(streamW, streamH) / 540f)
-                                            .toInt()
-                                            .coerceIn(120, 1680)
+                                        io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile
+                                            .streamDensityDpi(ramProfile, streamW, streamH)
                                     videoSender =
                                         VideoSender(
                                             host = host,
@@ -4047,16 +3962,6 @@ object SessionController {
                                             clarityFirst = appContext?.let { DisplayPrefs.clarityFirst(it) } ?: false,
                                             scalePercent = scalePct,
                                             hevc = setup.hevc && appContext?.let { DisplayPrefs.hevc(it) } == true,
-                                            iphoneHevcView = visible.takeIf { setup.iphoneHevc },
-                                            // A VW4211 trial (CarCompatibility) gives VideoSender that unit's video rules.
-                                            receiverModel =
-                                                client
-                                                    .selectedProfile()
-                                                    ?.takeIf { it == HeadUnitProfile.VW4211 }
-                                                    ?.model
-                                                    ?: client.receiverModel(),
-                                            bmwMgu35 = client.isBmwMgu35(),
-                                            chairPlay = client.isChairPlay(),
                                             beforeFirstFrame =
                                                 if (client.recordsWithFirstFrame()) {
                                                     {
@@ -4075,17 +3980,10 @@ object SessionController {
                                             onEnded = { byPeer ->
                                                 if (currentClient !== client) return@VideoSender
                                                 runCatching { logProjection(client, "end") }
-                                                if (byPeer && !client.cancelled && !connectCancelled && streamingSince > 0L) {
-                                                    assessCompatibility(client, true)
-                                                }
                                                 // The session has truly ended: lift the session quiet mode (the client resumes probing/reconnecting)
                                                 appendLog(">>> CarPlay session ended (streaming stopped) - resuming Bluetooth probing")
                                                 stopAltScreen()
                                                 streamingSince = 0L
-                                                if (!byPeer && android.os.SystemClock.elapsedRealtime() < rebuildUntil) {
-                                                    // The next round follows at once on the same hotspot: keep it and everything else
-                                                    return@VideoSender
-                                                }
                                                 BtSessionGate.sessionActive = false
                                                 appContext?.let {
                                                     io.github.ezn24.droidcar.util.SessionHooks
@@ -4120,7 +4018,29 @@ object SessionController {
                                                 // otherwise the phone keeps the Bluetooth listener/hotspot waiting (user request 2026-11-18, the switch is on the connection page).
                                                 // The local side stopping the stream itself (starting a new round, etc.) does not count.
                                                 val ctx = appContext
-                                                if (byPeer && ctx != null && !DisplayPrefs.waitForReconnect(ctx)) {
+                                                val reason =
+                                                    when {
+                                                        connectCancelled -> "Disconnected by user"
+                                                        byPeer -> "Head unit closed the stream (ignition off or Wi-Fi drop)"
+                                                        else -> "Local stream interrupted or network lost"
+                                                    }
+                                                io.github.ezn24.droidcar.util.ConnectionStatus.onDisconnected(
+                                                    reason = reason,
+                                                    detail = "byPeer=$byPeer",
+                                                )
+                                                if (byPeer && ctx != null && io.github.ezn24.droidcar.util.DevOptionsPrefs.autoReconnect(ctx) &&
+                                                    !connectCancelled && autoReconnectAttempts < 5
+                                                ) {
+                                                    val attempt = ++autoReconnectAttempts
+                                                    val delaySec = minOf(3 * attempt, 15)
+                                                    io.github.ezn24.droidcar.util.ConnectionStatus.onReconnectScheduled(attempt, 5, delaySec)
+                                                    appendLog("SESSION: $reason — auto-reconnect attempt $attempt/5 in ${delaySec}s")
+                                                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                                                        if (!isSessionRunning() && !connectCancelled) {
+                                                            startConnection(ctx)
+                                                        }
+                                                    }, delaySec * 1_000L)
+                                                } else if (byPeer && ctx != null && !DisplayPrefs.waitForReconnect(ctx)) {
                                                     appendLog(
                                                         "SESSION: head unit disconnected - \"wait for reconnect\" is off, shutting down Bluetooth/hotspot",
                                                     )
@@ -4187,17 +4107,10 @@ object SessionController {
                                             // Dim cover / keep-awake take effect only once projection has really started (see ScreenDimmer.sessionActive):
                                             // at app launch only the touch probe is attached, avoiding "the session dropped long ago yet the phone dims a while later".
                                             if (ok) {
-                                                // CarPlay won: other protocols stop waiting
-                                                io.github.ezn24.droidcar.carlife.CarLifeController
-                                                    .stop()
-                                                io.github.ezn24.droidcar.iccoa.IccoaController
-                                                    .stop()
+                                                // CarPlay won: stop Android Auto waiting
                                                 io.github.ezn24.droidcar.aa.AndroidAutoController
                                                     .stop()
-                                                compatibility?.attached = true
-                                                if (client.projectionStartup?.markReady(displayAttached = true) != false) {
-                                                    carPlayConnected(context)
-                                                }
+                                                carPlayConnected(context)
                                                 projectionScreenStarted(context)
                                             }
                                         }
@@ -4208,15 +4121,6 @@ object SessionController {
                                             Bg.run("projection-check") { logProjection(client, "5s") }
                                         }
                                     }, 5000L)
-                                    if (compatibility != null) {
-                                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                                            if (currentClient === client &&
-                                                videoSender?.isRunning == true
-                                            ) {
-                                                assessCompatibility(client, false)
-                                            }
-                                        }, 15_000L)
-                                    }
                                     // Audio channel (optional): SETUP type=100 -> UDP RTP push.
                                     // Negotiated after the session is activated (RECORD done); a failure does not affect the main video link.
                                     if (!streamsFirst && sound) audioStarted = startAudioChannel(context, client, sessionKey, host)
@@ -4267,13 +4171,6 @@ object SessionController {
                     val orphan = owner != null && currentClient != null && currentClient !== owner
                     if (orphan) {
                         appendLog("AIRPLAY: an older round ended - the current round keeps the session")
-                    } else if (restartOnBikeNetwork &&
-                        !connectCancelled &&
-                        sessionStarting.get() &&
-                        currentClient == null &&
-                        reusableCarWifi(endpoint.ssid) != null
-                    ) {
-                        continueWithNetwork(true, eventRetry = true)
                     } else {
                         sessionStarting.set(false)
                         // When pairing did not establish streaming (fail/exception/early exit on start failure), lift the session quiet mode,
@@ -4302,20 +4199,6 @@ object SessionController {
         // WifiCarPlayConnector internally does release() -> bindProcessToNetwork(null) first,
         // which interrupts the just-registered ctrl mDNS advertisement and then waits for the system to rebuild the binding.
         val wifiConfig = endpoint.wifiConfiguration()
-        // FA85 sends its AP only in CarPlayStartSession. No 0x5703 callback installs the profile.
-        // Set it before the first reuse check, without starting a competing background join.
-        if (!AdapterMode.active && CfMotoPolicy.scopedHotspot(wifiConfig.bike, endpoint.ssid)) {
-            hotspotProfile =
-                HotspotProfile(
-                    endpoint.ssid,
-                    bike = true,
-                    mguUuid = null,
-                    recheckWifi = false,
-                    peer = BtSessionGate.lastPeerAddress,
-                    credentials = wifiConfig.copy(passphrase = ""),
-                )
-            appendLog("CFMOTO: FA85 hotspot profile from 0x4301, using scoped Wi-Fi for AirPlay")
-        }
         if (reusableCarWifi(endpoint.ssid) != null) {
             appendLog(">>> [$source] head-unit hotspot ${endpoint.ssid} already bound, skipping the duplicate bind")
             continueWithNetwork(true)
@@ -4391,23 +4274,6 @@ object SessionController {
         onBound(false)
     }
 
-    private fun assessCompatibility(
-        client: AirPlayClient,
-        peerEnded: Boolean,
-    ) {
-        val c = client.compatibility ?: return
-        val video = videoSender ?: return
-        if (client !== currentClient || client.cancelled || connectCancelled || streamingSince == 0L) return
-        c.observe(
-            stable = android.os.SystemClock.elapsedRealtime() - streamingSince >= 15_000L,
-            peerEnded = peerEnded && android.os.SystemClock.elapsedRealtime() - streamingSince < 45_000L,
-            hasVideo = video.framesSentTotal > 0L && video.keyFramesSent > 0,
-            input = client.diagnostics.touches.get() > 0,
-            syncRequests = if (video.avc) client.diagnostics.syncRequests else 0,
-            accepted = client.selectedProfile() != null && (c.attempt != HeadUnitProfile.VW4211 || video.avc),
-        )
-    }
-
     private fun logProjection(
         client: AirPlayClient,
         phase: String,
@@ -4431,6 +4297,12 @@ object SessionController {
     /** Last siriAction of the head unit's voice key (a press may come as 1 + 3 without a 2, see requestSiri). */
     @Volatile
     private var lastSiriAction: Int? = null
+
+    @Volatile
+    private var siriDownAtMs: Long = 0L
+
+    @Volatile
+    private var autoReconnectAttempts: Int = 0
 
     @Volatile
     private var iapEventMessageCount = 0

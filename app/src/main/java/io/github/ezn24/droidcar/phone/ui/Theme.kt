@@ -73,23 +73,82 @@ val Typography.pageTitle: TextStyle
     get() = headlineMedium.copy(fontWeight = FontWeight.Bold)
 
 /**
- * The phone theme: the system's dynamic palette (Android 12+), light or dark with the system, and pure black when
- * the user turned it on (background, surface and surfaceDim black, as Morphe does).
+ * Sleek minimalistic Material 3 phone theme:
+ * - Honors System / Light / Dark [themeMode]
+ * - Uses Android 12+ dynamic colors with curated M3 fallback palettes for older devices
+ * - Supports optional pure-black OLED mode when dark
  */
 @Composable
 fun PhoneTheme(
     pureBlack: Boolean,
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: io.github.ezn24.droidcar.ui.PhoneTheme.Mode = io.github.ezn24.droidcar.ui.PhoneTheme.Mode.SYSTEM,
+    darkTheme: Boolean =
+        when (themeMode) {
+            io.github.ezn24.droidcar.ui.PhoneTheme.Mode.DARK -> true
+            io.github.ezn24.droidcar.ui.PhoneTheme.Mode.LIGHT -> false
+            io.github.ezn24.droidcar.ui.PhoneTheme.Mode.SYSTEM -> isSystemInDarkTheme()
+        },
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
     val scheme =
         remember(darkTheme, pureBlack, context) {
-            val base = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            val base =
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                } else {
+                    if (darkTheme) MinimalDarkScheme else MinimalLightScheme
+                }
             if (darkTheme && pureBlack) base.pureBlack() else base
         }
     MaterialTheme(colorScheme = scheme, typography = PhoneTypography, content = content)
 }
+
+private val MinimalDarkScheme =
+    androidx.compose.material3.darkColorScheme(
+        primary = Color(0xFF9AC5FF),
+        onPrimary = Color(0xFF003063),
+        primaryContainer = Color(0xFF1B3A63),
+        onPrimaryContainer = Color(0xFFD6E3FF),
+        secondary = Color(0xFFBCC7DB),
+        onSecondary = Color(0xFF263141),
+        secondaryContainer = Color(0xFF2C3440),
+        onSecondaryContainer = Color(0xFFD8E3F8),
+        background = Color(0xFF0F1115),
+        onBackground = Color(0xFFE6E8EC),
+        surface = Color(0xFF0F1115),
+        onSurface = Color(0xFFE6E8EC),
+        surfaceContainerLowest = Color(0xFF0A0B0E),
+        surfaceContainerLow = Color(0xFF16191F),
+        surfaceContainer = Color(0xFF1B1F27),
+        surfaceContainerHigh = Color(0xFF232832),
+        surfaceContainerHighest = Color(0xFF2C323E),
+        outline = Color(0xFF6B7380),
+        outlineVariant = Color(0xFF2E3440),
+    )
+
+private val MinimalLightScheme =
+    androidx.compose.material3.lightColorScheme(
+        primary = Color(0xFF185ABC),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFD8E6FF),
+        onPrimaryContainer = Color(0xFF001C3B),
+        secondary = Color(0xFF4A5568),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFE6ECF5),
+        onSecondaryContainer = Color(0xFF1A202C),
+        background = Color(0xFFF6F7FA),
+        onBackground = Color(0xFF15181C),
+        surface = Color(0xFFF6F7FA),
+        onSurface = Color(0xFF15181C),
+        surfaceContainerLowest = Color.White,
+        surfaceContainerLow = Color.White,
+        surfaceContainer = Color(0xFFF0F2F6),
+        surfaceContainerHigh = Color(0xFFE8EBF1),
+        surfaceContainerHighest = Color(0xFFDFE3EC),
+        outline = Color(0xFF747D8C),
+        outlineVariant = Color(0xFFD8DDE6),
+    )
 
 private fun ColorScheme.pureBlack(): ColorScheme =
     copy(
@@ -97,6 +156,7 @@ private fun ColorScheme.pureBlack(): ColorScheme =
         surface = Color.Black,
         surfaceDim = Color.Black,
         surfaceContainerLowest = Color.Black,
+        surfaceContainerLow = Color(0xFF0D0E11),
     )
 
 /** Whether the theme in use is dark, read from its background. */
@@ -104,10 +164,10 @@ private fun ColorScheme.pureBlack(): ColorScheme =
 @ReadOnlyComposable
 fun isDarkTheme(): Boolean = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
-/** Fill of every card (Morphe cardFill). */
+/** Minimal tonal fill of cards (clean M3 surface hierarchy). */
 @Composable
 @ReadOnlyComposable
-fun cardFill(): Color = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp)
+fun cardFill(): Color = MaterialTheme.colorScheme.surfaceContainerLow
 
 private fun isCjk(c: Char) = c.code in 0x2E80..0x9FFF || c.code in 0xF900..0xFAFF || c.code in 0xFF00..0xFFEF && c.isLetterOrDigit()
 
