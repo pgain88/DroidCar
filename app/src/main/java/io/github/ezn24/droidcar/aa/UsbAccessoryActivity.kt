@@ -15,7 +15,10 @@ class UsbAccessoryActivity : Activity() {
         super.onCreate(savedInstanceState)
         val accessory =
             intent?.let { IntentCompat.getParcelableExtra(it, UsbManager.EXTRA_ACCESSORY, UsbAccessory::class.java) }
-        if (accessory != null) AndroidAutoController.onUsbAccessory(this, accessory)
+        if (accessory != null) {
+            io.github.ezn24.droidcar.aa.transport.UsbProbeSniffer.recordAccessory(accessory)
+            AndroidAutoController.onUsbAccessory(this, accessory)
+        }
         finish()
     }
 }

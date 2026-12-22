@@ -140,6 +140,14 @@ fun DeveloperPage(
             }
         }
 
+        // ---- Call Audio Mode A/B & Optional No-Shizuku Mode ----
+        item { SectionTitle("Call Audio (Mode A / B) & No-Shizuku") }
+        item { CallAndShizukuDevSection(model) }
+
+        // ---- Wired USB Connection Sniffer & Probe ----
+        item { SectionTitle("Wired USB Connection Sniffer") }
+        item { WiredUsbSnifferSection(model) }
+
         // ---- Cluster Map, HUD Turn-by-Turn & Truck Telemetry ----
         item { SectionTitle("Cluster Map, HUD & Truck Telemetry") }
         item {

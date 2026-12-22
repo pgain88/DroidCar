@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.ezn24.droidcar.R
 import io.github.ezn24.droidcar.audio.AudioEnhancer
+import io.github.ezn24.droidcar.audio.AudioGain
 import io.github.ezn24.droidcar.audio.AudioTestPlayer
 import io.github.ezn24.droidcar.phone.ui.Defaults
 import io.github.ezn24.droidcar.phone.ui.PillButton
@@ -54,6 +55,7 @@ import io.github.ezn24.droidcar.phone.ui.SettingsGroup
 import io.github.ezn24.droidcar.phone.ui.SettingsSliderItem
 import io.github.ezn24.droidcar.phone.ui.SettingsSwitchItem
 import io.github.ezn24.droidcar.phone.ui.SurfaceCard
+import io.github.ezn24.droidcar.util.DevOptionsPrefs
 import kotlin.math.roundToInt
 
 const val AUDIO_SUITE_ROUTE = 108
@@ -68,6 +70,11 @@ fun AudioSuitePage(
 ) {
     val context = LocalContext.current
     var cfg by remember { mutableStateOf(AudioEnhancer.settings()) }
+    var micGainDb by remember { mutableStateOf(AudioGain.micGainDb) }
+    val isModeB =
+        remember {
+            DevOptionsPrefs.callAudioMode(context) == DevOptionsPrefs.CallAudioMode.MODE_B_BT_HFP
+        }
     var testingTone by remember { mutableStateOf(false) }
 
     fun save(next: AudioEnhancer.Settings) {
@@ -297,6 +304,33 @@ fun AudioSuitePage(
                         )
                     },
                 ),
+            )
+        }
+
+        // Call Microphone Gain (greyed out when Mode B native Bluetooth HFP is enabled)
+        item {
+            Spacer(Modifier.height(Defaults.SpaceMedium))
+            SectionTitle("Call Microphone")
+            SettingsSliderItem(
+                title = "Call Microphone Gain",
+                subtitle =
+                    if (isModeB) {
+                        "Disabled in Mode B — calls use the car's native Bluetooth HFP microphone"
+                    } else {
+                        "Boost car mic uplink with soft-knee limiter (higher boost also lifts road noise)"
+                    },
+                icon = if (isModeB) R.drawable.ic_call_mic_off else R.drawable.ic_call_mic,
+                value = micGainDb,
+                range = AudioGain.MIC_GAIN_MIN_DB..AudioGain.MIC_GAIN_MAX_DB,
+                steps = 0,
+                valueText = if (micGainDb < 0.25f) "0 dB" else "+${(micGainDb * 2f).roundToInt() / 2f} dB",
+                enabled = !isModeB,
+                onChange = { next ->
+                    val snapped = (next * 2f).roundToInt() / 2f
+                    micGainDb = snapped
+                    AudioGain.setMicGainDb(context, snapped)
+                },
+                modifier = Modifier.fillMaxWidth().testTag("audio_suite_call_mic_gain_slider"),
             )
         }
 

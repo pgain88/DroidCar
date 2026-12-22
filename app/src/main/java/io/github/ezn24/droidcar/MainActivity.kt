@@ -808,6 +808,11 @@ class MainActivity : AppCompatActivity() {
             onReady()
             return
         }
+        if (io.github.ezn24.droidcar.util.DevOptionsPrefs.noShizukuMode(this)) {
+            log("SHIZUKU: not ready ($state) - proceeding in optional No-Shizuku mode (virtual display, touch injection & direct audio tap limited)")
+            onReady()
+            return
+        }
         log("SHIZUKU: not ready ($state) - this connection was blocked")
         promptShizukuNotReady(state)
     }
@@ -918,9 +923,13 @@ class MainActivity : AppCompatActivity() {
             // Fallback guard: delayed paths such as permission callbacks can also land here, and Shizuku may stop midway, so block again
             val gate = ShizukuGate.state(this)
             if (gate != ShizukuGate.State.READY) {
-                log("SHIZUKU: not ready ($gate) - this connection was blocked")
-                promptShizukuNotReady(gate)
-                return@runOnUiThread
+                if (io.github.ezn24.droidcar.util.DevOptionsPrefs.noShizukuMode(this)) {
+                    log("SHIZUKU: not ready ($gate) - continuing in No-Shizuku mode")
+                } else {
+                    log("SHIZUKU: not ready ($gate) - this connection was blocked")
+                    promptShizukuNotReady(gate)
+                    return@runOnUiThread
+                }
             }
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) !=
                 PackageManager.PERMISSION_GRANTED
@@ -1704,6 +1713,12 @@ class MainActivity : AppCompatActivity() {
      */
     private fun updateShizukuRow(state: ShizukuGate.State) {
         val ready = state == ShizukuGate.State.READY
+        if (!ready && io.github.ezn24.droidcar.util.DevOptionsPrefs.noShizukuMode(this)) {
+            ui.shizukuReady = true
+            shizukuBadge.text = "No-Shizuku"
+            shizukuDesc.text = "Optional No-Shizuku mode active — AA handshake, USB probe, telemetry & MediaProjection audio work without Shizuku."
+            return
+        }
         if (ready && CarInputClient.waitingForInput) {
             ui.shizukuReady = false
             shizukuBadge.text = UiStrings.text(R.string.screen_055)

@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -88,16 +89,18 @@ fun SettingsSliderItem(
     shape: Shape = RoundedCornerShape(Defaults.CornerLarge),
     icon: Int? = null,
     subtitle: String? = null,
+    enabled: Boolean = true,
     onFinished: () -> Unit = {},
 ) {
     SurfaceCard(modifier = modifier, shape = shape) {
         Column(
-            Modifier.padding(
-                start = Defaults.SpaceLarge,
-                end = Defaults.SpaceLarge,
-                top = Defaults.SpaceLarge,
-                bottom = Defaults.SpaceSmall,
-            ),
+            Modifier
+                .padding(
+                    start = Defaults.SpaceLarge,
+                    end = Defaults.SpaceLarge,
+                    top = Defaults.SpaceLarge,
+                    bottom = Defaults.SpaceSmall,
+                ).then(if (enabled) Modifier else Modifier.alpha(0.45f)),
         ) {
             IconTextRow(
                 title = title,
@@ -107,7 +110,11 @@ fun SettingsSliderItem(
                     Box(
                         Modifier
                             .background(
-                                MaterialTheme.colorScheme.primaryContainer,
+                                if (enabled) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                },
                                 CircleShape,
                             ).padding(horizontal = 12.dp, vertical = 4.dp),
                     ) {
@@ -115,7 +122,12 @@ fun SettingsSliderItem(
                             valueText,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            color =
+                                if (enabled) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                         )
                     }
                 },
@@ -124,6 +136,7 @@ fun SettingsSliderItem(
             Slider(
                 value = value,
                 onValueChange = onChange,
+                enabled = enabled,
                 valueRange = range,
                 steps =
                     if (steps <=

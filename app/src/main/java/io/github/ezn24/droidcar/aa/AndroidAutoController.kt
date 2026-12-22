@@ -19,6 +19,7 @@ import io.github.ezn24.droidcar.SessionController
 import io.github.ezn24.droidcar.aa.cert.CertificateStore
 import io.github.ezn24.droidcar.aa.transport.TcpServer
 import io.github.ezn24.droidcar.aa.transport.UsbAccessoryTransport
+import io.github.ezn24.droidcar.aa.transport.UsbProbeSniffer
 import io.github.ezn24.droidcar.aa.transport.WirelessConnector
 import io.github.ezn24.droidcar.aa.transport.WirelessPermissionException
 import io.github.ezn24.droidcar.aa.transport.WirelessVpnBlockedException
@@ -194,13 +195,19 @@ object AndroidAutoController {
     ) {
         val ctx = context.applicationContext
         app = ctx
+        UsbProbeSniffer.recordAccessory(accessory)
         if (session != null) return log("AA: USB head unit attached while a session runs, ignored")
-        if (!UsbAccessoryTransport.isAndroidAuto(accessory)) return
+        if (!UsbAccessoryTransport.isAndroidAuto(accessory)) {
+            log("AA: USB accessory '${accessory.manufacturer}' / '${accessory.model}' v${accessory.version} does not match AA filter (captured in USB Probe)")
+            return
+        }
         Bg.run("aa-usb") {
             val transport =
                 runCatching { UsbAccessoryTransport(ctx.getSystemService(UsbManager::class.java), accessory) }
-                    .onFailure { log("AA: cannot open the USB accessory - ${it.message}") }
-                    .getOrNull() ?: return@run
+                    .onFailure {
+                        UsbProbeSniffer.recordStage("USB open failed", "Cannot open USB accessory: ${it.message}")
+                        log("AA: cannot open the USB accessory - ${it.message}")
+                    }.getOrNull() ?: return@run
             runSession(transport, "USB", wireless = false)
         }
     }
@@ -315,11 +322,17 @@ object AndroidAutoController {
             }
         }
         val entry = CertificateStore(ctx).pick(certificateAttempt)
+        val probeOnly = !wireless && io.github.ezn24.droidcar.util.DevOptionsPrefs.usbProbeOnly(ctx)
+        UsbProbeSniffer.startSession(via, entry.name, entry.isGoogleIssued, probeOnly)
+        val sniffedTransport = UsbProbeSniffer.wrap(transport)
         hint(io.github.ezn24.droidcar.R.string.aa_phase_session)
-        log("AA: $via session starting (certificate '${entry.name}'${if (entry.isGoogleIssued) ", Google-issued" else ""})")
+        log(
+            "AA: $via session starting (certificate '${entry.name}'${if (entry.isGoogleIssued) ", Google-issued" else ""}" +
+                "${if (probeOnly) ", USB probe-only" else ""})",
+        )
         val s =
             AapSession(
-                transport,
+                sniffedTransport,
                 entry.identity,
                 PhoneDescription(deviceName = Build.MODEL, label = "DroidCar", instanceId = instanceId(ctx)),
                 callbacks,
@@ -336,6 +349,8 @@ object AndroidAutoController {
                 session: AapSession,
                 response: ServiceDiscoveryResponse,
             ): List<ServiceChannel> {
+                UsbProbeSniffer.recordServiceDiscovery(response)
+                ClusterProbe.update { it.copy(aaConnected = true) }
                 log("AA: head unit '${response.displayName}' offers ${response.channelsCount} services")
                 carDetail = AapSession.describe(response).substringBefore(" [")
                 carMake =
@@ -349,19 +364,24 @@ object AndroidAutoController {
                 return channels
             }
 
-            override fun onRunning(session: AapSession) = log("AA: session running")
+            override fun onRunning(session: AapSession) {
+                UsbProbeSniffer.recordStage("Running")
+                log("AA: session running")
+            }
 
             override fun onClosed(
                 session: AapSession,
                 reason: String,
                 error: Throwable?,
             ) {
-                if (session.certificateRefusal != null) {
+                session.certificateRefusal?.let { ref ->
+                    UsbProbeSniffer.recordCertRefusal("authStatus=${ref.authStatus} explicit=${ref.explicit}")
                     certificateAttempt++
                     log(
                         "AA: the head unit refused the phone certificate; the next attempt offers another one (import Google's for strict head units)",
                     )
                 }
+                UsbProbeSniffer.recordSessionClosed(reason)
                 log("AA: session closed - $reason")
                 if (this@AndroidAutoController.session === session) this@AndroidAutoController.session = null
                 Bg.run("aa-closed") {
@@ -898,13 +918,32 @@ object AndroidAutoController {
             )
         val surface = enc.start() ?: return log("AA: no video encoder")
         encoder = enc
+        val probeOnly =
+            io.github.ezn24.droidcar.util.DevOptionsPrefs.usbProbeOnly(ctx) &&
+                UsbProbeSniffer.state.value.activeTransport.startsWith("USB")
+        val noShizuku =
+            io.github.ezn24.droidcar.util.DevOptionsPrefs.noShizukuMode(ctx) &&
+                ShizukuGate.state(ctx) != ShizukuGate.State.READY
+        if (probeOnly || noShizuku) {
+            enc.stop()
+            encoder = null
+            ClusterProbe.update { it.copy(aaConnected = true) }
+            val modeLabel = if (probeOnly) "USB probe-only" else "No-Shizuku mode"
+            UsbProbeSniffer.recordStage(
+                "Connected ($modeLabel)",
+                "$modeLabel active: handshake & discovery succeeded; hidden virtual display/touch injection skipped",
+            )
+            log("AA: $modeLabel - connected for discovery, sensors, cluster probe & sniffer (no hidden virtual display)")
+            io.github.ezn24.droidcar.util.ConnectionStatus.onConnected("Android Auto ($modeLabel)")
+            return
+        }
         val (touchW, touchH) = touchSize(visW, visH)
         val src = HiddenDisplaySource(ctx, log, fps)
         if (!src.attachFixed(surface, w, h, visW, visH, touchW, touchH)) {
             src.release()
             enc.stop()
             encoder = null
-            log("AA: virtual displays failed (is Shizuku ready?)")
+            log("AA: virtual displays failed (is Shizuku ready? Enable No-Shizuku mode in Developer to keep probing)")
             return
         }
         source = src
@@ -1199,6 +1238,14 @@ object AndroidAutoController {
             ) {
                 // Android Auto sends 16-bit little-endian PCM, which is what the injected AudioTrack plays
                 val out = micOut ?: return
+                val btHfpMode =
+                    app?.let {
+                        io.github.ezn24.droidcar.util.DevOptionsPrefs.callAudioMode(it) ==
+                            io.github.ezn24.droidcar.util.DevOptionsPrefs.CallAudioMode.MODE_B_BT_HFP
+                    } == true
+                if (!btHfpMode) {
+                    io.github.ezn24.droidcar.audio.AudioGain.applyMicBoost(data, offset, length)
+                }
                 micLevel.add(data, offset, length)
                 runCatching { out.write(data, offset, length) }.onSuccess {
                     if (length > 0) micDataAt = android.os.SystemClock.uptimeMillis()
@@ -1231,16 +1278,40 @@ object AndroidAutoController {
      */
     private fun startMicWatch(ownPackage: String) {
         if (mic == null) return log("AA: the head unit offers no microphone, apps use the phone's")
+        val ctx = app
+        if (ctx != null && ShizukuGate.state(ctx) != ShizukuGate.State.READY) {
+            log("AA: Shizuku not ready - mic injection unavailable in No-Shizuku mode (phone mic used)")
+            return
+        }
         micWatch =
             Thread({
                 var quietSince = 0L
                 var openedAt = 0L
+                var modeBLogged = false
                 try {
                     while (streaming) {
                         Thread.sleep(MIC_WATCH_MS)
                         if (openedAt != 0L && android.os.SystemClock.elapsedRealtime() - openedAt >= MIC_REPORT_MS) {
                             openedAt = 0L
                             if (micOut != null) reportMic("after ${MIC_REPORT_MS / 1000} s")
+                        }
+                        val btHfpMode =
+                            ctx != null &&
+                                io.github.ezn24.droidcar.util.DevOptionsPrefs.callAudioMode(ctx) ==
+                                io.github.ezn24.droidcar.util.DevOptionsPrefs.CallAudioMode.MODE_B_BT_HFP
+                        val inCall =
+                            io.github.ezn24.droidcar.call.CallState.phoneCallActive() ||
+                                io.github.ezn24.droidcar.call.CallState.current?.phase ==
+                                io.github.ezn24.droidcar.call.CallState.Phase.ACTIVE
+                        if (btHfpMode && inCall) {
+                            if (micOut != null) closeCarMic("Mode B (native BT HFP) keeps call audio on car Bluetooth")
+                            if (!modeBLogged) {
+                                modeBLogged = true
+                                log("AA: Mode B (native BT HFP) active - skipping car mic takeover during call")
+                            }
+                            continue
+                        } else {
+                            modeBLogged = false
                         }
                         val recorders =
                             runCatching {

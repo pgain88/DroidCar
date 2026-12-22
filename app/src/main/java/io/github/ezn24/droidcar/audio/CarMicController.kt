@@ -143,6 +143,9 @@ object CarMicController {
     @Volatile
     private var phoneCallFailed = false
 
+    @Volatile
+    private var modeBLogged = false
+
     private val lock = Any()
 
     private fun log(line: String) = SessionController.appendLog(line)
@@ -295,10 +298,27 @@ object CarMicController {
                         log("CARMIC: recording: $logged${if (wanting.isEmpty()) " (map app, stays on the phone microphone)" else ""}")
                     }
                 }
+                val btHfpMode =
+                    SessionController.appContext?.let {
+                        io.github.ezn24.droidcar.util.DevOptionsPrefs.callAudioMode(it) ==
+                            io.github.ezn24.droidcar.util.DevOptionsPrefs.CallAudioMode.MODE_B_BT_HFP
+                    } == true
                 val phoneCall =
                     io.github.ezn24.droidcar.call.CallState
                         .phoneCallActive()
                 if (!phoneCall) phoneCallFailed = false
+                if (btHfpMode && (phoneCall || activeCall())) {
+                    quietSince = 0L
+                    if (current != null && (current.phoneCall || current.info.format.audioType == CarMic.TELEPHONY)) {
+                        stop("Mode B (native BT HFP) keeps call audio on car Bluetooth", current)
+                    } else if (!modeBLogged) {
+                        modeBLogged = true
+                        log("CARMIC: Mode B (native BT HFP) active - leaving call audio on car Bluetooth")
+                    }
+                    continue
+                } else {
+                    modeBLogged = false
+                }
                 if (current != null && current.phoneCall != phoneCall && !(phoneCall && phoneCallFailed)) {
                     stop(if (phoneCall) "switching to the phone call" else "phone call ended", current)
                     continue
@@ -687,6 +707,14 @@ object CarMicController {
                     continue
                 }
                 val pcm = if (decoder == null) payload else decoder.process(payload) ?: continue
+                val btHfpMode =
+                    SessionController.appContext?.let {
+                        io.github.ezn24.droidcar.util.DevOptionsPrefs.callAudioMode(it) ==
+                            io.github.ezn24.droidcar.util.DevOptionsPrefs.CallAudioMode.MODE_B_BT_HFP
+                    } == true
+                if (!btHfpMode) {
+                    AudioGain.applyMicBoost(pcm, 0, pcm.size)
+                }
                 if (session.phoneCall) {
                     // A write fails while the call's audio is being opened again (callAudioLoop): that packet is lost
                     session.writingSince = SystemClock.uptimeMillis()

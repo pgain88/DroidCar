@@ -13,15 +13,24 @@ import android.content.Context
 object AudioGain {
     const val MAX_LEVEL = 10
     const val DEFAULT_LEVEL = 10
+    const val MIC_GAIN_MIN_DB = 0f
+    const val MIC_GAIN_MAX_DB = 18f
     private const val PREFS = "audio_gain"
     private const val KEY_MEDIA = "media"
     private const val KEY_GUIDANCE = "guidance"
+    private const val KEY_MIC_GAIN_DB = "mic_gain_db"
 
     @Volatile var mediaLevel = DEFAULT_LEVEL
         private set
 
     @Volatile var guidanceLevel = DEFAULT_LEVEL
         private set
+
+    /** Call / car-microphone software boost in dB (0..18). Applied with a soft-knee tanh limiter. */
+    @Volatile var micGainDb = 0f
+        private set
+
+    @Volatile private var micLinearGain = 1f
 
     /** Q15 factor per level, read on the audio threads. */
     @Volatile private var mediaQ15 = 32768
@@ -33,6 +42,7 @@ object AudioGain {
     fun load(context: Context) {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         setLevels(p.getInt(KEY_MEDIA, DEFAULT_LEVEL), p.getInt(KEY_GUIDANCE, DEFAULT_LEVEL))
+        setMicGainInternal(p.getFloat(KEY_MIC_GAIN_DB, 0f))
     }
 
     fun setMedia(
@@ -102,6 +112,51 @@ object AudioGain {
         offset: Int,
         length: Int,
     ) = scale(pcm, offset, length, guidanceQ15, false)
+
+    fun setMicGainDb(
+        context: Context,
+        db: Float,
+    ) {
+        setMicGainInternal(db)
+        context
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat(KEY_MIC_GAIN_DB, micGainDb)
+            .apply()
+        listeners.forEach { runCatching { it() } }
+    }
+
+    private fun setMicGainInternal(db: Float) {
+        val clamped = db.coerceIn(MIC_GAIN_MIN_DB, MIC_GAIN_MAX_DB)
+        micGainDb = clamped
+        micLinearGain = Math.pow(10.0, clamped / 20.0).toFloat()
+    }
+
+    /**
+     * In-place mono s16le microphone amplification with a soft-knee tanh limiter so voices stay
+     * intelligible under high boost without harsh digital clipping. Zero-cost no-op at 0 dB.
+     */
+    fun applyMicBoost(
+        pcm: ByteArray,
+        offset: Int,
+        length: Int,
+    ) {
+        val gain = micLinearGain
+        if (gain <= 1.005f) return
+        var i = offset
+        val end = offset + (length and 1.inv())
+        while (i < end) {
+            val s = (((pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 0xFF)).toShort().toFloat()) / 32768f
+            var y = s * gain
+            if (y > 0.7f || y < -0.7f) {
+                y = kotlin.math.tanh(y.toDouble() * 1.15).toFloat()
+            }
+            val out = (y * 32767f).toInt().coerceIn(-32768, 32767)
+            pcm[i] = out.toByte()
+            pcm[i + 1] = (out shr 8).toByte()
+            i += 2
+        }
+    }
 
     /** In-place s16 scaling; unity gain touches nothing. */
     internal fun scale(

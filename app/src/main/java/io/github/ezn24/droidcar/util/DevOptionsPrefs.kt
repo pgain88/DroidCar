@@ -24,6 +24,36 @@ object DevOptionsPrefs {
         }
     }
 
+    /**
+     * Optional calling audio method (Dev Testing A/B toggle):
+     * - [MODE_A_PROJECTION]: Route call mic & downlink over the projection stream (CarPlay default).
+     * - [MODE_B_BT_HFP]: Leave call audio on the car's native Bluetooth HFP and skip mic takeover.
+     */
+    enum class CallAudioMode(
+        val id: String,
+        val shortLabel: String,
+        val label: String,
+        val description: String,
+    ) {
+        MODE_A_PROJECTION(
+            "mode_a",
+            "Mode A",
+            "Mode A · Projection Audio",
+            "Route calls through the projection mic/downlink (default on CarPlay)",
+        ),
+        MODE_B_BT_HFP(
+            "mode_b",
+            "Mode B",
+            "Mode B · Native BT HFP",
+            "Keep call audio on the car's native Bluetooth HFP and skip mic stream takeover",
+        ),
+        ;
+
+        companion object {
+            fun fromId(id: String?): CallAudioMode = entries.firstOrNull { it.id == id } ?: MODE_A_PROJECTION
+        }
+    }
+
     private const val PREFS = "dev_options"
 
     private const val KEY_UCONNECT_HARDENING = "uconnect_hardening"
@@ -41,6 +71,10 @@ object DevOptionsPrefs {
     private const val KEY_EXP_PARKED_PIP = "exp_parked_pip"
     private const val KEY_EXP_PARKED_PIP_APP = "exp_parked_pip_app"
     private const val KEY_TELEMETRY_METRIC = "telemetry_metric_units"
+    private const val KEY_CALL_AUDIO_MODE = "dev_call_audio_mode"
+    private const val KEY_CALL_VERDICT_HISTORY = "dev_call_verdict_history"
+    private const val KEY_NO_SHIZUKU_MODE = "dev_no_shizuku_mode"
+    private const val KEY_USB_PROBE_ONLY = "dev_usb_probe_only"
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -192,4 +226,58 @@ object DevOptionsPrefs {
         context: Context,
         metric: Boolean,
     ) = prefs(context).edit().putBoolean(KEY_TELEMETRY_METRIC, metric).apply()
+
+    /** Dev A/B calling audio method: Mode A (projection) or Mode B (native Bluetooth HFP). */
+    fun callAudioMode(context: Context): CallAudioMode =
+        CallAudioMode.fromId(prefs(context).getString(KEY_CALL_AUDIO_MODE, CallAudioMode.MODE_A_PROJECTION.id))
+
+    fun setCallAudioMode(
+        context: Context,
+        mode: CallAudioMode,
+    ) = prefs(context).edit().putString(KEY_CALL_AUDIO_MODE, mode.id).apply()
+
+    fun recordCallVerdict(
+        context: Context,
+        entry: String,
+    ) {
+        val existing = callVerdictHistory(context).toMutableList()
+        existing.add(0, entry)
+        prefs(context)
+            .edit()
+            .putString(KEY_CALL_VERDICT_HISTORY, existing.take(20).joinToString("\n"))
+            .apply()
+    }
+
+    fun callVerdictHistory(context: Context): List<String> =
+        prefs(context)
+            .getString(KEY_CALL_VERDICT_HISTORY, "")
+            .orEmpty()
+            .lineSequence()
+            .filter { it.isNotBlank() }
+            .toList()
+
+    fun clearCallVerdictHistory(context: Context) {
+        prefs(context).edit().remove(KEY_CALL_VERDICT_HISTORY).apply()
+    }
+
+    /**
+     * Optional No-Shizuku mode: lets Android Auto connections, USB probing/sniffing, telemetry,
+     * and MediaProjection audio proceed without blocking on Shizuku. Features that require shell
+     * privileges (hidden virtual display, touch injection, direct REMOTE_SUBMIX tap, silent mic
+     * injection) are gracefully skipped when Shizuku is unavailable.
+     */
+    fun noShizukuMode(context: Context): Boolean = prefs(context).getBoolean(KEY_NO_SHIZUKU_MODE, false)
+
+    fun setNoShizukuMode(
+        context: Context,
+        enabled: Boolean,
+    ) = prefs(context).edit().putBoolean(KEY_NO_SHIZUKU_MODE, enabled).apply()
+
+    /** When enabled, a wired USB Android Auto plug-in runs discovery & sniffing without requiring virtual display startup. */
+    fun usbProbeOnly(context: Context): Boolean = prefs(context).getBoolean(KEY_USB_PROBE_ONLY, false)
+
+    fun setUsbProbeOnly(
+        context: Context,
+        enabled: Boolean,
+    ) = prefs(context).edit().putBoolean(KEY_USB_PROBE_ONLY, enabled).apply()
 }
