@@ -692,7 +692,7 @@ private fun CarPage(
         item { SectionTitle(stringResource(R.string.car_sec_connection)) }
         item { ConnectionSettings(model) }
         item {
-            Spacer(Modifier.height(Defaults.SpaceMedium))
+            Spacer(Modifier.height(Defaults.SpaceSmall))
             SettingsGroup(
                 listOf(
                     navRow(R.drawable.ic_car, stringResource(R.string.known_cars_title), stringResource(R.string.known_cars_desc)) {
@@ -800,7 +800,7 @@ internal fun WallpaperStrip(
         label,
         style = MaterialTheme.typography.labelLarge,
         color = scheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = Defaults.SpaceLarge, top = Defaults.SpaceLarge, bottom = Defaults.SpaceSmall),
+        modifier = Modifier.padding(start = Defaults.SpaceLarge, top = Defaults.SpaceMedium, bottom = Defaults.SpaceExtraSmall),
     )
     LazyRow(contentPadding = PaddingValues(horizontal = Defaults.SpaceLarge), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items(options, key = { it.key }) { option ->

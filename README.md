@@ -5,257 +5,146 @@
 <h1 align="center">DroidCar</h1>
 
 <p align="center">
-  Connect an Android phone to a CarPlay head unit, just like an iPhone. No root needed.<br>
-  <b>English</b> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.zh-CN.md">简体中文</a>
-</p>
-
-<p align="center">
-  DroidCar is built with AI assistance. Sponsor some tokens to keep development going.<br>
-  <a href="https://github.com/sponsors/ezn24"><img src="https://img.shields.io/badge/GitHub%20Sponsors-ezn24-EA4AAA?logo=githubsponsors&logoColor=white" alt="GitHub Sponsors"></a>
-  <a href="https://ko-fi.com/ezn24"><img src="https://img.shields.io/badge/Ko--fi-ezn24-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
+  Connect an Android phone to a wireless CarPlay head unit—no dongle and no root required.
 </p>
 
 ---
 
-DroidCar lets an Android phone take the iPhone's place in wireless CarPlay: the car connects as usual, with no dongle and no changes. Its screen shows DroidCar's launcher with maps, music and your phone's apps, run by the car's touchscreen and knob. No root, only [Shizuku](https://shizuku.rikka.app/). CarLife, ICCOA CarLink and Android Auto head units are experimental.
+DroidCar lets an Android phone take the iPhone's place in wireless CarPlay: the head unit connects over Bluetooth and Wi-Fi as usual and displays DroidCar's car dashboard, maps, media controls, and phone apps—controlled via the vehicle's touchscreen, steering-wheel controls, or knob. No root is required, only [Shizuku](https://shizuku.rikka.app/). Support for Baidu CarLife, ICCOA CarLink, and wireless Android Auto head units is included as experimental.
 
-> **Unofficial project**: not affiliated with Apple Inc. or any car manufacturer, not authorized or certified, and **not an MFi product**. CarPlay and AirPlay are trademarks of Apple Inc., mentioned only to describe compatibility.
+> **Unofficial project**: Not affiliated with Apple Inc. or any vehicle manufacturer, not authorized or certified, and **not an MFi product**. CarPlay and AirPlay are trademarks of Apple Inc., referenced solely to describe compatibility.
 >
-> **Driving safety**: connect and change settings only while parked. The connection can drop while driving, so keep the factory navigation as a safety backup. Full terms in [DISCLAIMER.md](DISCLAIMER.md).
+> **Driving safety**: Connect, pair, and adjust settings only while parked. Wireless links can drop at any time; always keep factory navigation available as a backup. See [DISCLAIMER.md](DISCLAIMER.md) for full terms.
 
-## Screenshots
+## What's in This Build
 
-### Head unit
+This fork/build focuses on **English-only localization** and **portrait & high-resolution head-unit polish** (including Ram Uconnect 5 portrait displays):
 
-<p align="center">
-  <img src="docs/screenshots/car-1920x720.png" alt="Dashboard at 1920×720">
-  <br><sub>Dashboard: the map on the left is directly usable, music controls on the right (1920×720)</sub>
-</p>
+- **100% English UI, logs, and notifications** — All Chinese resource bundles, pickers, hardcoded log lines, dialogs, notifications, and the iAP2 session greeting (`en-US`) have been unified to English.
+- **Card-based dashboard layout** — Uniform corner radius (`20` scaled base) and clean outer/inter-card spacing (`12` scaled base) across both the map card and the media card, with concentric corner clipping on both tiles and matching phone-side layout previews.
+- **Car/tablet map layout DPI** — Portrait map virtual displays downscale density (`140×` canvas short-side scale, targeting ~780–800 dp logical width) while keeping media panes at `200×`, pushing navigation apps like Google Maps past Android's tablet breakpoint instead of rendering cramped phone bottom navigation bars.
+- **Proper portrait dock & status bar sizing** — The bottom dock scales from the canvas short-side design baseline rather than low stream-density overrides, keeping icons, clock, and status indicators properly proportioned on `1024×1410` and `1600×2560` portrait displays.
+- **Blank-screen & reconnection recovery** — Stream canvases clamp to the head unit's native setup dimensions, `VideoConfig` + IDR re-priming works in direct CarPlay mode for both H.264 and HEVC, screen-ownership transitions trigger automatic decoder refresh, and Shizuku reconnects automatically retry restoring dock/desktop virtual displays and unlocking gestures.
+- **Idle media card polish** — Shows **No media active** / **Tap to choose media** alongside a muted rounded music icon instead of blank space or debug-style text.
+- **Full Terminate action on notification** — The ongoing connection notification includes a **Terminate** button that disconnects the session, reaps background user services, clears app tasks, stops the foreground service, and exits the process cleanly until reopened or triggered again.
+- **Condensed, cleaner settings UI** — Tighter vertical spacing across shared settings cards, sliders, segments, and section headers while preserving `48 dp` minimum touch targets, plus grammar and phrasing cleanup throughout.
 
-<p align="center">
-  <img src="docs/screenshots/car-gemini-1920x720.png" alt="Gemini on the head unit">
-  <br><sub>Native mode with Gemini on the car display (experimental)</sub>
-</p>
+## Core Features
 
-### Map apps
-
-Google Maps and Waze (patched with Morphe) show their Android Auto car screen, see [below](#android-auto-car-screen-for-google-maps-and-waze); the Amap car edition runs as is.
-
-<p align="center">
-  <img src="docs/screenshots/car-ui-google-maps.png" alt="Google Maps (Android Auto car screen)">
-  <br><sub>Google Maps (Android Auto car screen)</sub>
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/car-ui-waze.png" alt="Waze (Android Auto car screen)">
-  <br><sub>Waze (Android Auto car screen)</sub>
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/car-amap-auto.png" alt="Amap car edition">
-  <br><sub>Amap car edition</sub>
-</p>
-
-### Different resolutions and aspect ratios
-
-The layout adapts to the head unit's resolution: wide screens split side by side, narrow screens move the Dock to the bottom to give the map more room.
-
-| Resolution | Standard Dock | Floating Dock |
-| :---: | :---: | :---: |
-| **1920×720**<br>8:3 | <img src="docs/screenshots/car-1920x720.png" alt="1920×720 Standard Dock"> | <img src="docs/screenshots/car-1920x720-floating.png" alt="1920×720 Floating Dock"> |
-| **1280×720**<br>16:9 | <img src="docs/screenshots/car-1280x720.png" alt="1280×720 Standard Dock"> | <img src="docs/screenshots/car-1280x720-floating.png" alt="1280×720 Floating Dock"> |
-| **960×540**<br>16:9 | <img src="docs/screenshots/car-960x540.png" alt="960×540 Standard Dock"> | <img src="docs/screenshots/car-960x540-floating.png" alt="960×540 Floating Dock"> |
-| **800×480**<br>5:3 | <img src="docs/screenshots/car-800x480.png" alt="800×480 Standard Dock"> | <img src="docs/screenshots/car-800x480-floating.png" alt="800×480 Floating Dock"> |
-| **1280×480**<br>8:3 | <img src="docs/screenshots/car-1280x480.png" alt="1280×480 Standard Dock"> | <img src="docs/screenshots/car-1280x480-floating.png" alt="1280×480 Floating Dock"> |
-
-The Floating Dock option (Settings > Dock) turns the Dock into a pill over the dashboard and the home screen; beside a full-screen app it goes back to the normal edge-to-edge Dock.
-
-### Phone
-
-<p align="center">
-  <img src="docs/screenshots/phone-home.png" width="240" alt="Phone home screen">
-  <br><sub>Phone home screen (Material Design 3; follows the phone's dark/light mode and the system accent color)</sub>
-</p>
-
-## Features
-
-- **Dashboard**: map + music split view; the map is directly usable, drag left for the app pages. The layout adapts to the screen (side by side on wide screens, Dock at the bottom on narrow ones).
-  - On the phone, open **Car → Dashboard → Map and media split**. Choose Auto or a fixed ratio from 60:40 to 80:20. The map comes first. The split updates immediately and each car remembers its choice.
-  - If Shizuku is authorized but touch is unavailable, tap **Shizuku** in the connection prerequisites to reconnect the input service.
-- **Maps**: any installed app; patched Google Maps and Waze show their Android Auto car screen ([details](#android-auto-car-screen-for-google-maps-and-waze)).
-- **Dock**: on the side or at the bottom, optionally floating; a media and volume card, and a clock and status icons you can size and place.
-  - In **Car → Dock**, turn on **Side Dock position → Right** to move a side Dock to the right. Bottom Docks stay in place. Changing sides reloads the car screen. The Dashboard preview follows the same Dock and wallpaper settings.
-- **Cluster or HUD** — Enable **Cluster navigation info** on Home to share destinations automatically. A destination name is sent only when the map provides one and the receiver subscribes to route guidance.
-- **Music during calls and voice input** — In **Car → Connection → Automatic music control**, choose system default, lower volume or pause for each. Lowering the media channel can also quiet prompts mixed into it. Pausing needs notification access and a controllable media session.
-- **Notification privacy** — In **Car → Home screen and look → Notifications**, select full content, app only or off. Locked phones always hide banner text.
-- **Motion**: apps open out of their icon and close back into it, like CarPlay.
-- **Per-car settings**: display and connection settings, app size and map size are kept for each car.
-- **Audio and microphone**: playback audio goes to the car without a consent dialog; apps that record use the car's microphone.
-- **Calls**: phone, WhatsApp, Telegram and WeChat calls show on the dashboard with answer / hang-up buttons; internet-call voice plays in the car.
-- **Cluster and HUD**: turn-by-turn guidance, lanes and the current track go to the instrument cluster, HUD or a second cluster screen.
-- **Voice assistant display** — On the Car screen choose Edge glow, Native or Off. Edge glow responds to the voice key and detected assistant activity without covering the map or taking over touch. Native shows the interactive assistant window on supported phones. The phone’s default assistant handles voice requests in all modes.
-- **Controls**: multi-touch, knob and Home / Back buttons, steering-wheel media keys, an assistive dot.
-- **Car notifications**: CarPlay-style banners, optionally limited to selected apps.
-- **Tablet layouts**: WhatsApp, Telegram, WeChat, ChatGPT, YouTube and others use their tablet layout.
-- **Locked phone**: streaming continues while locked; the fake lock wakes with a double tap.
-- **Protocols**: CarPlay, plus experimental CarLife, ICCOA CarLink and Android Auto ([Roadmap](#roadmap)).
-- **Also**: car wallpapers, connection automation (Intents for Tasker), car screenshots, Traditional / Simplified Chinese and English.
-
-## Roadmap
-
-**More head-unit protocols** — DroidCar should work with every car, not only CarPlay ones. The launcher, virtual screens, compositor, encoder and touch handling are shared; each protocol adds its own connection and streaming layer. Details in [docs/MULTI-PROTOCOL.md](docs/MULTI-PROTOCOL.md).
-
-| Protocol | Cars | Status |
-| --- | --- | --- |
-| Apple CarPlay (wireless) | Most cars, wireless adapters | ✅ Available |
-| Baidu CarLife | Chinese-market cars (Toyota, Honda, VW China…) | 🧪 Experimental (wireless session done, untested on a car) |
-| ICCOA CarLink (Xiaomi CarWith, OPPO, vivo) | Newer Chinese cars | 🧪 Experimental (ported, untested on a car) |
-| Android Auto | Most cars | 🧪 Experimental (wireless works on a Toyota RAV4; USB untested on a car; strict head units need Google's certificate) |
-| SmartDeviceLink / Ford AppLink | Ford, Lincoln, some Toyota | 🔍 Evaluating |
-| Huawei HiCar, WeLink, EasyConnection | Chinese / aftermarket units | ❌ No public specification |
-
-**Other plans**
-
-- Real-car verification of the features that were only tested on bench receivers (calls, cluster screen, HEVC, knob control, lock-screen streaming)
-- Calls through the car's telephony audio channel instead of the voice-recognition channel
-- A music card that shows the last played song before any app starts playing
+- **Dashboard**: Interactive map + media split view (top/bottom on portrait screens, side-by-side on landscape screens) with customizable ratio, pan/swipe access to the app grid, and full-screen map expansion.
+- **Navigation apps**: Runs any installed navigation app; patched Google Maps and Waze builds can render their native Android Auto car UI through the bundled Car App Library host.
+- **Customizable dock**: Side or bottom placement, optional floating pill style, adjustable scale, clock and status icon sizing/positioning, dimming, and frosted glass blur.
+- **Per-car profiles**: Remembers resolution, safe-area insets, corner radii, layout ratio, map scale, app scale, and protocol compatibility settings per head unit.
+- **Audio & microphone**: Streams playback audio to the car and routes the vehicle's microphone for calls and voice assistants (with configurable call/voice ducking or pausing).
+- **Cluster / HUD support**: Sends turn-by-turn guidance and now-playing metadata to supported instrument clusters, HUDs, or secondary displays.
+- **Car notifications & calls**: Optional privacy-aware notification banners and dashboard call controls (answer, decline, mute, hang up).
+- **Automation & diagnostics**: Tasker-compatible connect/disconnect Intents, live logs, log copy/export, Bluetooth capture analysis, and car screen capture.
+- **Locked-phone operation**: Keeps streaming when locked, with optional fake-lock dimming and double-tap wake.
+- **Phone UI**: Material Design 3 Jetpack Compose interface following system light/dark mode (with optional pure black OLED dark mode).
 
 ## Requirements
 
-- An Android 12+ phone ("Force landscape" needs Android 14+)
-- [Shizuku](https://shizuku.rikka.app/) installed and running (started via wireless debugging, no root). Virtual displays, touch injection and audio capture all go through it; the app can't connect without it
-- A head unit with wireless CarPlay, already paired with the phone over Bluetooth; or a Baidu CarLife, ICCOA CarLink or Android Auto head unit (experimental)
+- **Android 12+ phone** (*Force landscape* requires Android 14+).
+- **[Shizuku](https://shizuku.rikka.app/)** installed and running via wireless debugging (no root). Required for trusted virtual displays, touch injection, and audio capture.
+- A head unit supporting **wireless CarPlay** paired over Bluetooth (or experimental Baidu CarLife, ICCOA CarLink, or wireless Android Auto).
 
-## How to use
+## Quick Start
 
-1. Install DroidCar, then read and accept the disclaimer on first launch.
-2. Start Shizuku and grant access from the DroidCar home screen.
-3. Turn on wireless CarPlay (pairing mode) on the head unit, then tap **Start connection** on the phone.
-4. Once connected the head unit shows the dashboard. Car-side settings are on the phone's Car tab or in the settings app on the head unit.
+1. Install DroidCar and accept the disclaimer on first launch.
+2. Start **Shizuku** and grant permission from the DroidCar home screen.
+3. Pair your phone with the vehicle's Bluetooth and enable wireless CarPlay on the head unit.
+4. Tap **Connect** in DroidCar.
+5. Once connected, customize layout, safe area, dock, wallpaper, and map/app sizing from the **Car** tab.
+6. To fully shut down DroidCar and stop all background tasks, tap **Terminate** on its ongoing notification.
 
-## Using DroidCar's Android Auto
+## Optional: Android Auto Car Screen for Maps
 
-A car accepts only one wireless Android Auto phone at a time, and it usually picks the phone's own Android Auto first. Turn off the phone's wireless Android Auto before connecting with DroidCar. The switch is in Android Auto's developer settings:
+Store versions of Google Maps and Waze only expose their Android Auto UI to Google's host. When patched to accept third-party hosts, DroidCar can render their car UI directly and forward turn-by-turn guidance to supported clusters:
 
-1. Open Android Auto's settings: search for **Android Auto** in the phone's **Settings** (DroidCar's hint under **Auto** has a button for it).
-2. Scroll to the bottom and tap the version about 10 times, then allow developer settings.
-3. Tap **⋮** at the top right → **Developer settings**.
-4. Turn off wireless Android Auto there.
-5. In DroidCar pick **Auto** in the protocol selector under the **Connect** button, then tap **Connect**.
+- **Google Maps**: patch with a bundle providing *Native navigation for any Android Auto host* (e.g., [JohnInNL's patches](https://gitlab.com/johninnld/nl-morphe-patches)).
+- **Waze**: patch with a bundle providing *Accept AARE as car host* (e.g., [Forsigh's patches](https://github.com/Forsigh/waze-patches)).
 
-Turn the switch back on when you want Google's Android Auto again. USB Android Auto keeps working with the switch off. If the car still connects to Google's Android Auto, remove the phone from the car's Android Auto phone list and connect again.
+Apps that do not expose a car host interface automatically fall back to their standard phone/tablet activity.
 
-## Android Auto car screen for Google Maps and Waze
+## Protocol Support
 
-The store versions of Google Maps and Waze show their car screen only to Google's Android Auto. Patched with [Morphe](https://github.com/MorpheApp/morphe-manager) they accept DroidCar too: the car map then shows their Android Auto screen, and their guidance goes to the cluster.
+| Protocol | Status |
+| --- | --- |
+| Apple CarPlay (wireless) | Primary / active |
+| Android Auto (wireless / USB) | Experimental (wireless verified on select head units; strict units require Google's certificate) |
+| Baidu CarLife | Experimental |
+| ICCOA CarLink | Experimental |
 
-1. Patch the app with Morphe Manager and install it:
-   - **Google Maps**: a patch bundle with **Native navigation for any Android Auto host**, e.g. [JohnInNL's patches](https://gitlab.com/johninnld/nl-morphe-patches).
-   - **Waze**: a patch bundle with **Accept AARE as car host**, e.g. [Forsigh's patches](https://github.com/Forsigh/waze-patches).
-2. Pick the patched app as the map under **Car settings → Default map** (or switch to it on the car).
+## Building from Source
 
-No switch is needed. An app that refuses DroidCar falls back to its phone screen and is not tried again until it updates.
+Requires **JDK 17** and the **Android SDK** (`compileSdk 35`, `minSdk 31`, `targetSdk 34`).
 
-## Reporting a problem
-
-The quickest way is the app's own button:
-
-1. Reproduce the problem (for a connection problem: tap **Start connection** and wait until it fails, about a minute).
-2. In DroidCar open the **Diagnostics** tab and tap **Report a problem**.
-3. Choose **Connection problem**, **Bug while connected** or **Feature request**. **Hide private details** is on by default; leave it on unless asked for the raw log.
-4. The browser opens a new GitHub issue (sign in to GitHub if asked) with the protocol, car, phone and DroidCar version filled in. The log is already on the clipboard: long-press the **Log** field and paste. If the log is longer than a GitHub issue allows, DroidCar exports it to `Download/DroidCar/` instead; attach that file.
-5. Add a title, describe what happened, tick the checks and submit.
-
-What gets filled in:
-
-- **Protocol**: the one selected on the home screen.
-- **Car**: what the head unit reported about itself the last time it connected (Android Auto: make and model; CarPlay: the head unit's maker and model). The car's Bluetooth name is added only when private details are not hidden. Empty for a car that never got that far; type it in.
-- **Phone** and **DroidCar version**: read from the phone.
-
-With **Hide private details** on, the log keeps only the maker part of every Bluetooth address (`A4:04:50:xx:xx:xx`) and replaces Wi-Fi network names and Bluetooth device names with `<car-wifi-1>`, `<bt-name-1>` and so on. IP addresses, timings and protocol data stay, since problems are solved from them. The log never contains Wi-Fi passwords, notification text or call details. DroidCar does not use your GitHub account: everything is sent by you, in the browser.
-
-Without the button: open a [new issue](https://github.com/ezn24/DroidCar/issues/new/choose), and get the log from **Diagnostics → Session logs → Copy logs** or **Export log file**.
-
-## Testing status
-
-DroidCar is developed and checked mainly on these benches; real-car testing is still in progress:
-
-- **CarPlay**: ChairPlay (main bench, including the cluster screen and the knob), WinPlay (Windows), DiPlay (Android)
-- **Android Auto**: the Desktop Head Unit (DHU) from Android Studio, and AARE's desktop head unit (`adb forward tcp:5277 localabstract:aare_hu`)
-- **Baidu CarLife**: [carlife_pc_tool](https://github.com/MeshHun/carlife_pc_tool) (LAN mode)
-- **ICCOA CarLink**: no wireless bench available yet
-
-Real cars:
-
-- **Toyota RAV4** (DENSO TEN T2 head unit), Android Auto wireless: picture, touch, media audio, the Waze car screen and the car's day / night signal work (December 2026). CarPlay does not connect on this car yet.
-- **BMW 118i F20** (iDrive 6, NBT Evo), CarPlay: picture, touch, apps, and reconnecting after the car restarts work (December 2026). Pair from the car's own menu (Mobile devices > New device).
-- **VW Tiguan L**, CarPlay: picture and touch for several minutes; sessions still end, being worked on.
-- **Cadillac CT5**, CarPlay: picture and touch; sessions ended after about 20 s, a fix is waiting for a test.
-
-Features marked "not yet tested in a real car" were only checked on these benches.
-
-## Building from source
-
-Requires JDK 17 and the Android SDK. From the project root:
-
-```powershell
-.\gradlew.bat :app:assembleStandardDebug
-```
-
-```powershell
-.\gradlew.bat :app:testStandardDebugUnitTest :app:lintStandardDebug
-```
-
-The debug APK is in `app/build/outputs/apk/standard/debug/`. Stop the running app before installing (if you install mid-session, the system confirmation dialog can end up on the car screen):
+From the project root:
 
 ```bash
-adb shell am force-stop io.github.ezn24.droidcar
+./gradlew :app:assembleDebug
 ```
+
+Run local unit tests:
 
 ```bash
-adb install -r app/build/outputs/apk/standard/debug/app-standard-debug.apk
+./gradlew :app:testDebugUnitTest
 ```
 
-See the [dashboard guide](docs/DASHBOARD-UX.md) for detailed usage and testing; project conventions for developers and AI assistants are in [AGENTS.md](AGENTS.md). Most project docs are written in Chinese.
+If `keystore.properties` is absent, release builds automatically fall back to `debugConfig` signing for local/sideloaded builds. Do not pass `-Pdroidcar.buildNumber` unless signing with a real release keystore.
 
-## Credits and upstream
+The debug APK is written to:
 
-- DroidCar started as a fork of [shaonialife/cardeck](https://github.com/shaonialife/cardeck) and has since been heavily reworked. The upstream protocol research, development log and test-bench setup are archived in [docs/UPSTREAM-README.md](docs/UPSTREAM-README.md); protocol details are in [docs/PROTOCOL-NOTES.md](docs/PROTOCOL-NOTES.md).
-- The original CarDeck builds are on the [upstream Releases page](https://github.com/shaonialife/cardeck/releases/latest).
-- Wireless CarPlay adapter (smartBox / Carlinkit) support is ported from [zz85/cardeck](https://github.com/zz85/cardeck) (MIT).
+```text
+app/build/outputs/apk/debug/app-debug.apk
+```
 
-### Protocol references
+Stop the running app before installing an update over ADB so Android's installer dialog does not appear on the car screen:
 
-DroidCar's CarPlay is an independent implementation. Some code for the other protocols is ported under its license, with the original notices kept (see [NOTICE](NOTICE)):
+```bash
+adb shell am force-stop com.ram.draidcar
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
 
-- Baidu CarLife and ICCOA CarLink: ported from [FT](https://github.com/OneAboveAll1964/ft-app) (Apache-2.0)
-- Android Auto: protocol module ported from [AARE](https://github.com/prototux/AARE) (GPL-3.0), protobuf definitions from [aasdk](https://github.com/opencardev/aasdk) (GPL-3.0)
-- Android Auto car screen of map apps: the Car App Library host and template renderers are ported from [AARE](https://github.com/prototux/AARE) (GPL-3.0)
+## Credits & Attribution
 
-The projects below were studied for protocol facts and timing only; apart from the ports above, no code from GPL-licensed or unlicensed projects is copied.
+DroidCar is built on and inspired by the open-source community. Full license texts and notices are preserved in [NOTICE](NOTICE) and [LICENSE](LICENSE).
 
-| Project | Role | Used for |
-| --- | --- | --- |
-| [shilapi/xcertplay](https://github.com/shilapi/xcertplay) (GPL-3.0) | CarPlay receiver on Android | iAP2 link layer, Bonjour, AirPlay pairing |
-| [shihabal3amri/DiPlay](https://github.com/shihabal3amri/DiPlay) (GPL-3.0) | Receiver, derived from xcertplay | The test bench DroidCar is developed against |
-| [catplay-labs/catplay](https://github.com/catplay-labs/catplay) | Rust CarPlay implementation | Sender-side session order, screen/audio stream formats |
-| [HaToan/carplay-wifi-extractor](https://github.com/HaToan/carplay-wifi-extractor) | Wireless CarPlay tooling | Wireless control timing |
-| [Nitsuya/AADisplay](https://github.com/Nitsuya/AADisplay) (GPL-3.0) | Virtual-display launcher | Audi MIB3 Wi-Fi iAP2 tunnel timing |
-| [amineross/showcase](https://github.com/amineross/showcase) (GPL-3.0), [wiomoc/iap2](https://github.com/wiomoc/iap2) | Receiver implementations | Cross-checking iAP2 message lists |
-| [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) (Apache-2.0) | Screen mirroring | Turning off the phone panel while displays stay on |
-| [MeshHun/carlife_pc_tool](https://github.com/MeshHun/carlife_pc_tool) | CarLife head-unit simulator | Head-unit handshake order, bench |
-| [xhcoding1998/Carlink](https://github.com/xhcoding1998/Carlink) | ICCOA CarLink receiver | Wireless network types, channel directions |
-| [PiggyBackBayonet/MiAuto](https://github.com/PiggyBackBayonet/MiAuto) (AGPL-3.0) | ICCOA head-unit side | Real-phone behaviour notes |
-| [cfraz89/slipstream](https://github.com/cfraz89/slipstream) | Wireless CarPlay from Android | Who starts the Bluetooth link, HEVC form for strict head units |
-| [fw867/hypercar](https://github.com/fw867/hypercar) (GPL-3.0) | Wireless CarPlay from Android | BMW Bluetooth and pairing behaviour |
-| [wangxso/mcarplay](https://github.com/wangxso/mcarplay) | Wireless CarPlay from Android | Wi-Fi tunnel and VW session quirks |
+- **DroidCar upstream**: [ezn24/DroidCar](https://github.com/ezn24/DroidCar) (GPL-3.0) — Copyright (C) 2026 ezn24.
+- **CarDeck (original fork base)**: [shaonialife/cardeck](https://github.com/shaonialife/cardeck) (MIT) — Copyright (c) 2026 lizhihua.
+- **Wireless CarPlay adapter support**: [zz85/cardeck](https://github.com/zz85/cardeck) (MIT).
+- **Baidu CarLife & ICCOA CarLink ports**: [FT](https://github.com/OneAboveAll1964/ft-app) by [OneAboveAll1964](https://github.com/OneAboveAll1964) (Apache-2.0). This product includes software developed by OneAboveAll1964; notice and link retained per section 4 of the Apache License, Version 2.0.
+- **Android Auto Projection & Car App Library host**: [AARE](https://github.com/prototux/AARE) (GPL-3.0), with protocol buffer definitions from [aasdk](https://github.com/opencardev/aasdk) (GPL-3.0-or-later, Copyright (C) 2018 f1x.studio / Michal Szwaj and the OpenCarDev community).
+- **Phone UI components & motion patterns**: Adapted from [Morphe Manager](https://github.com/MorpheApp/morphe-manager) (GPL-3.0). No Morphe name, logo, or branding is used.
+- **Vector icons**: [Material Symbols / Material Icons](https://github.com/google/material-design-icons) — Copyright Google LLC (Apache-2.0).
 
-### Libraries
+### Protocol & Ecosystem References
 
-- [Shizuku](https://github.com/RikkaApps/Shizuku) — shell-level access for virtual displays and input injection
+The projects below were consulted for protocol behavior, timing, and testing references:
+
+| Project | Role |
+| --- | --- |
+| [shilapi/xcertplay](https://github.com/shilapi/xcertplay) (GPL-3.0) | iAP2 link layer, Bonjour, AirPlay pairing |
+| [shihabal3amri/DiPlay](https://github.com/shihabal3amri/DiPlay) (GPL-3.0) | Android CarPlay receiver test bench |
+| [catplay-labs/catplay](https://github.com/catplay-labs/catplay) | Sender-side session order and stream formats |
+| [HaToan/carplay-wifi-extractor](https://github.com/HaToan/carplay-wifi-extractor) | Wireless control timing |
+| [Nitsuya/AADisplay](https://github.com/Nitsuya/AADisplay) (GPL-3.0) | Virtual-display launcher & Wi-Fi iAP2 tunnel timing |
+| [amineross/showcase](https://github.com/amineross/showcase) (GPL-3.0), [wiomoc/iap2](https://github.com/wiomoc/iap2) | iAP2 message cross-referencing |
+| [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) (Apache-2.0) | Turning off phone panel while virtual displays stay active |
+| [MeshHun/carlife_pc_tool](https://github.com/MeshHun/carlife_pc_tool) | CarLife head-unit simulator |
+| [xhcoding1998/Carlink](https://github.com/xhcoding1998/Carlink) | ICCOA CarLink network and channel behavior |
+| [PiggyBackBayonet/MiAuto](https://github.com/PiggyBackBayonet/MiAuto) (AGPL-3.0) | ICCOA head-unit behavior notes |
+| [cfraz89/slipstream](https://github.com/cfraz89/slipstream) | Bluetooth initiation and HEVC compatibility notes |
+| [fw867/hypercar](https://github.com/fw867/hypercar) (GPL-3.0) | BMW Bluetooth and pairing behavior |
+| [wangxso/mcarplay](https://github.com/wangxso/mcarplay) | Wi-Fi tunnel and VW session quirks |
+
+### Key Libraries
+
+- [Shizuku](https://github.com/RikkaApps/Shizuku) — Shell-level access for virtual displays and input injection
 - [Bouncy Castle](https://www.bouncycastle.org/) — SRP pairing and stream encryption
-- [AndroidX](https://developer.android.com/jetpack/androidx)
+- [Haze](https://github.com/chrisbanes/haze) (Apache-2.0) — Frosted glass blur behind the floating navigation pill
+- [AndroidX](https://developer.android.com/jetpack/androidx) & Jetpack Compose
 
 ## License
 
-[GNU General Public License v3.0](LICENSE). DroidCar started from MIT-licensed code by the CarDeck authors; their notices are kept in [NOTICE](NOTICE). Please read [DISCLAIMER.md](DISCLAIMER.md) before use.
+Licensed under the [GNU General Public License v3.0](LICENSE). Upstream notices and third-party attributions are retained in [NOTICE](NOTICE). Please review [DISCLAIMER.md](DISCLAIMER.md) before use.

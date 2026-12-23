@@ -567,9 +567,9 @@ private fun VerticalCanvasPreview(
             val metric = (short / 720f).coerceIn(0.4f, 3f)
             val gapFactor = gapPercent / 100f
             val cornerFactor = cornerPercent / 100f
-            val margin = px * 10f * metric * gapFactor
-            val gap = px * 10f * metric * gapFactor
-            val corner = px * 24f * metric * cornerFactor
+            val margin = px * 12f * metric * gapFactor
+            val gap = px * 12f * metric * gapFactor
+            val corner = px * 20f * metric * cornerFactor
             val dockScale =
                 DockPrefs.widthPercent(LocalContext.current) / 100f *
                     VirtualLauncher.BOTTOM_DOCK_FACTOR *

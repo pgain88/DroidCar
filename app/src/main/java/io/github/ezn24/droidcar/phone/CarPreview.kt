@@ -120,9 +120,9 @@ fun CarPreview(
         val gapFactor = if (vertical) DisplayPrefs.verticalGapPercent(context) / 100f else 1f
         val cornerFactor = if (vertical) DisplayPrefs.verticalCornerPercent(context) / 100f else 1f
         val verticalDockFactor = if (vertical) DisplayPrefs.verticalDockScale(context) / 100f else 1f
-        val margin = px * 10f * metric * gapFactor
-        val gap = px * 10f * metric * gapFactor
-        val corner = px * 24f * metric * cornerFactor
+        val margin = px * 12f * metric * gapFactor
+        val gap = px * 12f * metric * gapFactor
+        val corner = px * 20f * metric * cornerFactor
         val dockScale =
             dockWidthPercent / 100f *
                 (if (layout.dockAtBottom) VirtualLauncher.BOTTOM_DOCK_FACTOR else 1f) *

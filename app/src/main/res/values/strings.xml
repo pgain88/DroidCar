@@ -19,10 +19,10 @@
     <string name="ui_020" formatted="false">Car Wi-Fi</string>
     <string name="ui_022" formatted="false">Join</string>
     <string name="ui_029" formatted="false">Fake lock (keep awake + dim)</string>
-    <string name="ui_030" formatted="false">On: the phone stays unlocked under a dark cover; double-tap to wake. Off: it locks as usual and the car screen keeps running.</string>
-    <string name="ui_037" formatted="false">Follows the phone dark/light mode</string>
+    <string name="ui_030" formatted="false">On: Keeps the phone unlocked under a dark cover; double-tap to wake. Off: Locks normally while the car screen stays active.</string>
+    <string name="ui_037" formatted="false">Follows your phone\'s dark/light mode</string>
     <string name="ui_044" formatted="false">System state</string>
-    <string name="ui_045" formatted="false">Letterboxing, virtual displays and window overrides for troubleshooting</string>
+    <string name="ui_045" formatted="false">Letterboxing, virtual displays, and window overrides for troubleshooting</string>
     <string name="ui_048" formatted="false">Refresh</string>
     <string name="ui_050" formatted="false">Reset defaults</string>
     <string name="ui_052" formatted="false">Session logs</string>
@@ -60,20 +60,20 @@
     <string name="ui_086" formatted="false">Off</string>
     <string name="ui_087" formatted="false">Turn the phone panel off while the car screen keeps running. When off, the phone is only dimmed.</string>
     <string name="ui_088" formatted="false">Auto-connect to car</string>
-    <string name="ui_089" formatted="false">Connect when the car connects over Bluetooth (needs Shizuku).</string>
+    <string name="ui_089" formatted="false">Automatically connect when the car connects over Bluetooth (requires Shizuku).</string>
     <string name="ui_090" formatted="false">Raw HID logs</string>
-    <string name="ui_091" formatted="false">For button calibration: log every raw HID report. Keep it off normally.</string>
+    <string name="ui_091" formatted="false">For button calibration: log every raw HID report. Keep this off normally.</string>
     <string name="ui_092" formatted="false">Video resolution</string>
     <string name="ui_093" formatted="false">Applies next connection</string>
     <string name="ui_094" formatted="false">Maximum frame rate</string>
-    <string name="ui_095" formatted="false">The stream runs at the head unit\'s maximum, capped here; changes apply live</string>
+    <string name="ui_095" formatted="false">Runs at the head unit\'s maximum rate, capped here. Changes apply immediately.</string>
     <string name="ui_096" formatted="false">Touch event throttling</string>
     <string name="ui_097" formatted="false">Increase if touch input lags while video is smooth. Applies immediately.</string>
-    <string name="ui_098" formatted="false">Dimming behind the Dock. Applies immediately. The blur is the frosted glass on the Wallpaper page.</string>
+    <string name="ui_098" formatted="false">Dimming behind the dock. Applies immediately. Blur is controlled by Frosted glass on the Wallpaper page.</string>
     <string name="ui_099" formatted="false">Dimming opacity</string>
     <string name="ui_100" formatted="false">Background blur</string>
     <string name="ui_101" formatted="false">Dock size</string>
-    <string name="ui_102" formatted="false">Scale the Dock from 50% to 100%. During a session the car screen is rebuilt at once (apps open on the car other than the map close).</string>
+    <string name="ui_102" formatted="false">Scale the dock from 50% to 100%. During a session, the car screen rebuilds immediately (open apps other than the map close).</string>
     <string name="ui_103" formatted="false">Choose the dashboard map. You can also select any other installed app.</string>
     <string name="ui_104" formatted="false">Show portrait apps in landscape on the car; restored after disconnect. Switching restarts the app and may lose unsaved state.</string>
     <string name="ui_105" formatted="false">Render at 1.5× to shrink letterboxing in portrait apps; turn off for landscape apps. Auto = portrait apps only.</string>
@@ -81,10 +81,10 @@
     <string name="ui_107" formatted="false">Enable</string>
     <string name="ui_108" formatted="false">Disable</string>
     <string name="ui_110" formatted="false">Choose</string>
-    <string name="ui_112" formatted="false">Not playing</string>
-    <string name="ui_113" formatted="false">Media information unavailable</string>
+    <string name="ui_112" formatted="false">No media active</string>
+    <string name="ui_113" formatted="false">Tap to choose media</string>
     <string name="ui_114" formatted="false">Playback information unavailable</string>
-    <string name="ui_115" formatted="false">Allow notification access in system settings</string>
+    <string name="ui_115" formatted="false">Enable notification access in system settings</string>
     <string name="ui_116" formatted="false">Playing</string>
     <string name="ui_117" formatted="false">This feature requires Android 14 or later</string>
     <string name="ui_118" formatted="false">(These orientation compatibility options require Android 14.)\n</string>
@@ -112,17 +112,17 @@
     <string name="ui_141" formatted="false">Show portrait apps in landscape on the car display</string>
     <string name="ui_142" formatted="false">Dock size and dimming</string>
     <string name="ui_143" formatted="false">Map app for the dashboard</string>
-    <string name="ui_144" formatted="false">Language, video resolution and frame rate</string>
+    <string name="ui_144" formatted="false">Video resolution and frame rate</string>
     <string name="open_media_app" formatted="false">Open music app</string>
     <string name="choose_media_app" formatted="false">Choose music app</string>
     <string name="choose_other_map" formatted="false">Choose another installed app…</string>
     <string name="language" formatted="false">Language</string>
     <string name="follow_system" formatted="false">System default</string>
     <string name="dashboard_ratio">Map and media split</string>
-    <string name="dashboard_ratio_note">The first number is the map share. The split updates immediately.</string>
+    <string name="dashboard_ratio_note">The first number is the map\'s share of the screen. Updates immediately.</string>
     <string name="dashboard_layout_note">Swap the map and media panes.</string>
     <string name="input_wait">Touch service unavailable. Tap to reconnect.</string>
-    <string name="input_retry">Reconnecting the touch service</string>
+    <string name="input_retry">Reconnecting touch service…</string>
     <string name="screen_001" formatted="false">Bluetooth handshake → Join car Wi-Fi → Start CarPlay</string>
     <string name="screen_002" formatted="false">Wallpaper updated</string>
     <string name="screen_003" formatted="false">Could not save</string>
@@ -222,35 +222,35 @@
     <string name="screen_108" formatted="false">Allow permission</string>
     <string name="wifi_password_copied">Hotspot password copied (%1$d characters). Paste it into the password field.</string>
     <string name="logs_copied">Copied %1$d characters of logs</string>
-    <string name="advice_restart_car">The car keeps ending the connection. Switch the car or its screen off and on, and leave DroidCar running</string>
-    <string name="advice_pair_again">The car did not start CarPlay. Delete the pairing on both sides, leave DroidCar waiting and pair again; if the car can search for phones, pair from the car. If the car asks, choose Apple CarPlay</string>
-    <string name="advice_pair_again_aa">The car did not start CarPlay. Some cars decide between CarPlay and Android Auto when they pair, and with Android Auto on the phone they may take it for an Android Auto phone. Disable Android Auto in the phone\'s app settings (no need to uninstall), delete the pairing on both sides, leave DroidCar waiting and pair again. You can enable Android Auto again once it connects</string>
+    <string name="advice_restart_car">The car keeps ending the connection. Restart the car or its screen, and leave DroidCar running.</string>
+    <string name="advice_pair_again">The car did not start CarPlay. Remove the pairing on both devices, leave DroidCar waiting, and pair again (from the car if it supports searching). Choose Apple CarPlay if prompted.</string>
+    <string name="advice_pair_again_aa">The car did not start CarPlay. Some head units choose between CarPlay and Android Auto during pairing and may pick Android Auto if it is enabled. Temporarily disable Android Auto in your phone\'s app settings, remove the pairing on both sides, leave DroidCar waiting, and pair again. Re-enable Android Auto once connected.</string>
     <string name="repair_title">Pair again as a CarPlay phone</string>
-    <string name="repair_message">The car never started CarPlay. Some cars decide between CarPlay and Android Auto when they pair, and with Android Auto on the phone they may take it for an Android Auto phone. DroidCar can disable Android Auto (it stays installed), delete the phone\'s pairing with the car and pair again. Android Auto is enabled again once the car connects, or when you end the connection</string>
+    <string name="repair_message">The car did not start CarPlay. Some head units choose between CarPlay and Android Auto during pairing and may pick Android Auto if it is enabled. DroidCar can temporarily disable Android Auto (it stays installed), remove the phone\'s pairing with the car, and pair again. Android Auto is re-enabled once connected or when the session ends.</string>
     <string name="repair_go">Disable and pair again</string>
     <string name="repair_not_now">Not now</string>
-    <string name="repair_failed">Could not disable Android Auto. Check that Shizuku is running, or disable it in the phone\'s app settings</string>
-    <string name="repair_next_title">Delete this phone in the car</string>
-    <string name="repair_next_message">Android Auto is disabled and the phone\'s pairing with the car is deleted. Delete this phone in the car\'s Bluetooth device list, open the car\'s add-device screen, then choose the car here to pair again. DroidCar keeps waiting for the connection</string>
+    <string name="repair_failed">Could not disable Android Auto. Check that Shizuku is running, or disable it in your phone\'s app settings.</string>
+    <string name="repair_next_title">Remove this phone from the car</string>
+    <string name="repair_next_message">Android Auto is disabled and the phone\'s pairing with the car has been removed. Delete this phone from the car\'s Bluetooth device list, open the car\'s Add Device screen, then select the car here to pair again. DroidCar will stay ready for the connection.</string>
     <string name="repair_choose_car">Choose the car</string>
-    <string name="advice_pair_from_car">The car had deleted this phone, so DroidCar took back the pairing its call set off (paired while the car is not waiting for a new device, it treats the phone as an ordinary one). In the car\'s mobile devices menu choose New device so it waits for pairing; pick this phone in the car\'s list if it is there, otherwise pick the car in the phone\'s Bluetooth settings. Choose Apple CarPlay if the car asks. Leave DroidCar waiting</string>
-    <string name="advice_car_linked">The car\'s Bluetooth is connected. CarPlay may take about a minute to start: keep waiting and don\'t cancel</string>
+    <string name="advice_pair_from_car">The car removed this phone, so DroidCar canceled the pairing prompt it triggered (pairing outside the car\'s New Device mode treats the phone as a standard Bluetooth device). Open the car\'s mobile devices menu, choose New Device, and pair from there. Choose Apple CarPlay if prompted, and leave DroidCar waiting.</string>
+    <string name="advice_car_linked">Car Bluetooth is connected. CarPlay may take about a minute to start—please wait and don\'t cancel.</string>
     <string name="btcap_title">Bluetooth capture</string>
-    <string name="btcap_subtitle">Shows why a car refuses the connection</string>
-    <string name="btcap_message_no_shizuku">Start Shizuku first, or pick a system bug report you made yourself.</string>
-    <string name="btcap_analyse">Analyse now</string>
+    <string name="btcap_subtitle">Helps diagnose why a car refuses the connection</string>
+    <string name="btcap_message_no_shizuku">Start Shizuku first, or choose a system bug report you generated.</string>
+    <string name="btcap_analyse">Analyze now</string>
     <string name="btcap_file">Choose a report</string>
-    <string name="btcap_running">Analysing</string>
-    <string name="btcap_done">Done. The result is also in the session log.</string>
-    <string name="btcap_no_report">No system report could be made or read. Make one in the developer options (Take bug report), then choose the file here.</string>
-    <string name="btcap_no_capture">The report has no HCI log. Switch Bluetooth off and on, try to connect, then analyse again.</string>
-    <string name="btcap_nothing">No Bluetooth history was found. Try to connect first.</string>
-    <string name="carapp_reopening">%1$s had a problem and is reopening. If this keeps happening, search on the phone</string>
-    <string name="btcap_switch">Add to the log automatically</string>
-    <string name="btcap_empty">Nothing analysed yet</string>
+    <string name="btcap_running">Analyzing…</string>
+    <string name="btcap_done">Done. The result is also saved in the session log.</string>
+    <string name="btcap_no_report">Could not create or read a system bug report. Generate one in Developer options (Take bug report), then select it here.</string>
+    <string name="btcap_no_capture">The report has no HCI log. Toggle Bluetooth off and on, try to connect, then analyze again.</string>
+    <string name="btcap_nothing">No Bluetooth history was found. Try connecting first.</string>
+    <string name="carapp_reopening">%1$s encountered an issue and is reopening. If this keeps happening, try searching on your phone.</string>
+    <string name="btcap_switch">Add to logs automatically</string>
+    <string name="btcap_empty">Nothing analyzed yet</string>
     <string name="btcap_copied">Bluetooth capture copied</string>
     <string name="btcap_exported">Saved to %1$s</string>
-    <string name="btcap_message">When CarPlay does not connect, and whenever you copy or export the log after an attempt, the Bluetooth steps are added. Names, numbers and keys are left out of them. With the HCI log of the developer options on, Analyse now also reads that, which takes a few minutes.</string>
+    <string name="btcap_message">When CarPlay fails to connect—and whenever you copy or export logs after an attempt—Bluetooth handshake steps are included. Personal names, numbers, and keys are excluded. If the Bluetooth HCI snoop log is enabled in Developer options, Analyze now reads it too (this may take a few minutes).</string>
     <string name="report_title">Report a problem</string>
     <string name="report_subtitle">Save a private developer-only diagnostic report</string>
     <string name="report_message">Saves phone, version, protocol, and optional session log to a private temporary file accessible only to the app developer.</string>
@@ -264,7 +264,7 @@
     <string name="report_hide_private_sub">Bluetooth addresses, Bluetooth names and Wi-Fi names (recommended)</string>
     <string name="report_saved_private">Saved to private developer report file</string>
     <string name="report_save_failed">Could not save report file</string>
-    <string name="logs_copied_too_long">Copied %1$d characters of logs, too long for a GitHub comment: use "Export log file" instead</string>
+    <string name="logs_copied_too_long">Copied %1$d characters of logs—too long for a GitHub comment. Use \"Export log file\" instead.</string>
     <string name="leftover_displays">%1$d leftover displays from the previous session</string>
     <string name="target_device_only">Target: %1$s · Connect only to this device</string>
     <string name="paired_devices_auto">%1$d paired devices · Try each in order</string>
@@ -367,7 +367,7 @@
     <string name="dash_layout">Narrow-screen dashboard layout</string>
     <string name="dash_layout_side">Side by side</string>
     <string name="dash_layout_dock_bottom">Dock at bottom</string>
-    <string name="dash_layout_note">Only for narrow head units; wide ones always split side by side. During a session the car screen is rebuilt at once (apps open on the car other than the map close).</string>
+    <string name="dash_layout_note">Only for narrow head units; wide displays always split side by side. During a session, the car screen rebuilds immediately (open apps other than the map close).</string>
     <string name="ui_041" formatted="false">Car settings</string>
     <!-- 手机侧 MD3 分页（2026-11-17） -->
     <string name="md_nav_connect">Connect</string>
@@ -467,7 +467,7 @@
     <string name="md_hooks_err_extra">Invalid extra value: %1$s</string>
 
     <string name="md_wait_reconnect">Wait for the car to reconnect</string>
-    <string name="md_wait_reconnect_desc">When off, a disconnect from the car ends the session and releases Bluetooth and the hotspot</string>
+    <string name="md_wait_reconnect_desc">When off, disconnecting from the car ends the session and releases Bluetooth and the hotspot.</string>
     <string name="clarity_first">Sharper picture</string>
     <string name="clarity_first_note">Crisper text. A few head units show a black screen; turn it off if so. Applies next connection.</string>
     <string name="hevc_video">HEVC video (automatic when supported)</string>
@@ -563,7 +563,7 @@
     <string name="setup_dot_size">Dot size</string>
     <string name="aa_cert_title">Android Auto certificates</string>
     <string name="aa_cert_desc">Google\'s certificate is downloaded and kept up to date automatically; you can also import your own here</string>
-    <string name="aa_cert_explain">Strict factory head units accept only a Google-issued Android Auto certificate. When you use Android Auto, DroidCar downloads it by itself and checks for a newer one daily (not while connected); nothing to do by hand. There is also a self-generated certificate that some head units accept. If a head unit refuses the certificate, the next connection offers the next one.</string>
+    <string name="aa_cert_explain">Strict factory head units only accept Google-issued Android Auto certificates. When you use Android Auto, DroidCar downloads and refreshes this automatically each day (never while connected). A self-signed fallback certificate is also included; if a head unit rejects one, the next attempt tries the other.</string>
     <string name="aa_cert_self">self-signed</string>
     <string name="aa_cert_until">valid until %1$s</string>
     <string name="aa_cert_close">Close</string>
@@ -599,8 +599,8 @@
     <string name="sp_sec_video">Picture and encoding</string>
     <string name="sp_sec_connection">Connection and power</string>
     <string name="sp_sec_advanced">Advanced</string>
-    <string name="sp_ori_orphans">%1$d apps no longer in the list still have a landscape override. Tap to clear</string>
-    <string name="sp_ori_row_leftover">The system landscape override for “%1$s” is still on (probably left over from before).</string>
+    <string name="sp_ori_orphans">%1$d apps no longer in the list still have a landscape override. Tap to clear.</string>
+    <string name="sp_ori_row_leftover">The system landscape override for “%1$s” is still enabled (likely left over from an earlier session).</string>
     <string name="rows_on_desktop">On the desktop (%1$d)</string>
     <string name="rows_off_desktop">Not on the desktop (%1$d)</string>
     <string name="phase_waiting_other_protocol">Waiting for the %1$s car…</string>
@@ -635,12 +635,12 @@
     <string name="carhost_tpl_sign_in_parked_only">You can sign in when parked</string>
     <string name="aa_exit_to_car">Car</string>
     <string name="known_cars_title">Connected cars</string>
-    <string name="known_cars_desc">Head units that connected, per protocol, and the settings each one keeps</string>
+    <string name="known_cars_desc">Previously connected head units, grouped by protocol, with saved settings.</string>
     <string name="known_cars_empty">No car has connected yet</string>
     <string name="known_cars_note">Display and connection settings are saved per car.\nThey apply automatically when you reconnect.</string>
     <string name="known_cars_last">Last connected %1$s · %2$d times</string>
     <string name="known_cars_forget_title">Forget “%1$s”?</string>
-    <string name="known_cars_forget_msg">Removes it from the list together with the settings it kept. The next connection starts from the current settings.</string>
+    <string name="known_cars_forget_msg">Removes this car and its saved settings. The next connection starts from your current defaults.</string>
     <string name="known_cars_forget">Forget</string>
     <string name="aa_phase_waiting">Waiting for an Android Auto car (paired and connected over Bluetooth)…</string>
     <string name="aa_phase_bluetooth">Connecting to %1$s over Bluetooth…</string>
@@ -648,8 +648,8 @@
     <string name="aa_phase_wifi">Joining the car\'s hotspot %1$s…</string>
     <string name="aa_phase_server">Connecting to the car\'s Android Auto service…</string>
     <string name="aa_phase_session">Starting the Android Auto session…</string>
-    <string name="aa_phase_retry">The car did not answer, retrying in %1$d s…</string>
-    <string name="car_ui_scale_note">Size of each map app on this car, automatic by default. The map showing changes at once; Amap car edition restarts and loses its route.</string>
+    <string name="aa_phase_retry">The car did not answer; retrying in %1$d s…</string>
+    <string name="car_ui_scale_note">Size of each map app on this car (automatic by default). Changes apply immediately; Amap car edition restarts and clears its active route.</string>
     <string name="car_ui_scale_done">Done</string>
     <string name="car_ui_scale_none">No map app installed</string>
     <string name="car_ui_scale_auto">Auto</string>
@@ -659,19 +659,19 @@
     <string name="car_sec_desktop">Home screen and look</string>
     <string name="car_sec_apps">Apps on the car</string>
     <string name="car_sec_phone">Phone</string>
-    <string name="page_picture_desc">Resolution, frame rate, picture quality, touch and covered edges</string>
-    <string name="page_dashboard_desc">Layout, map and music positions, cluster navigation info</string>
+    <string name="page_picture_desc">Resolution, frame rate, quality, touch, and safe area</string>
+    <string name="page_dashboard_desc">Layout, map and media positions, and cluster navigation</string>
     <string name="page_app_layout">App size and layout</string>
-    <string name="page_app_layout_desc">App size per car, tablet layout</string>
+    <string name="page_app_layout_desc">App size per car and tablet layout</string>
     <string name="app_size">App size</string>
     <string name="app_size_title_car">App size (%1$s)</string>
-    <string name="app_size_note">Size of ordinary apps on this car, automatic by default. On a very wide, low screen apps use their tablet layout; larger sizes bring back the phone layout with bigger text and buttons.</string>
+    <string name="app_size_note">Size of standard apps on this car (automatic by default). On wide, short screens apps use tablet layout; larger values switch back to phone layout with bigger text and buttons.</string>
     <string name="map_size_title">Map size</string>
     <string name="map_size_title_car">Map size (%1$s)</string>
-    <string name="map_size_no_car">After a car has connected, each map app\'s size can be set for that car.</string>
+    <string name="map_size_no_car">Connect to a car first to customize each map app\'s size for that vehicle.</string>
     <string name="aa_help_hint">Turn off the phone\'s wireless Android Auto first</string>
     <string name="aa_help_title">Before using Android Auto</string>
-    <string name="aa_help_body">A car takes one wireless Android Auto phone at a time and usually picks the phone\'s own Android Auto first. Turn its wireless mode off while you use DroidCar:\n\n1. Open Android Auto\'s settings (button below, or search for Android Auto in the phone\'s Settings).\n2. Scroll to the bottom and tap the version about 10 times, then allow developer settings.\n3. Tap ⋮ at the top right → Developer settings.\n4. Turn off wireless Android Auto there.\n5. Pick Auto here and tap Connect.\n\nTurn it back on when you want Google\'s Android Auto again; USB Android Auto keeps working.</string>
+    <string name="aa_help_body">Head units accept one wireless Android Auto phone at a time and usually prefer built-in Android Auto. Disable its wireless mode while using DroidCar:\n\n1. Open Android Auto settings (tap below, or search in system Settings).\n2. Scroll to the bottom and tap Version about 10 times to enable developer settings.\n3. Tap ⋮ at the top right → Developer settings.\n4. Turn off Wireless Android Auto.\n5. Select Auto here and tap Connect.\n\nTurn it back on whenever you want Google\'s Android Auto again; wired USB Android Auto continues to work.</string>
     <string name="aa_help_open">Open Android Auto settings</string>
     <string name="aa_help_ok">Got it</string>
     <string name="update_check_title">Check for updates</string>
@@ -697,10 +697,10 @@
     <string name="update_failed_signature">Cannot update: the installed copy has a different signature and must be uninstalled first</string>
     <string name="update_failed_install">Install not completed</string>
     <string name="alert_duration">Navigation alert time</string>
-    <string name="alert_duration_app">As the app decides</string>
+    <string name="alert_duration_app">App default</string>
     <string name="alert_duration_never">Until closed</string>
     <string name="alert_duration_seconds">%1$d s</string>
-    <string name="alert_duration_note">How long alert cards on the car UI (such as Waze\'s hazard ahead) stay before closing by themselves.</string>
+    <string name="alert_duration_note">How long alert cards (such as Waze hazard alerts) stay on the car UI before closing automatically.</string>
     <string name="dock_status_title">Clock and status icons</string>
     <string name="dock_show_clock">Show clock</string>
     <string name="dock_clock_size">Clock size</string>
@@ -713,7 +713,7 @@
     <string name="dock_status_right">Right</string>
     <string name="dock_show_wifi">Show Wi-Fi</string>
     <string name="dock_floating">Floating dock</string>
-    <string name="dock_floating_note">A rounded panel set off the screen edges, as in CarPlay</string>
+    <string name="dock_floating_note">A rounded panel inset from the screen edges, as in CarPlay.</string>
     <string name="dock_side_title">Side dock</string>
     <string name="dock_bar_title">Bottom dock</string>
     <string name="dock_clock_place">Clock position</string>
@@ -723,10 +723,10 @@
     <string name="compat_original">Original strategy only</string>
     <string name="compat_next">Next connection · %1$s</string>
     <string name="compat_saved">Auto · saved %1$s</string>
-    <string name="compat_reset">Clear learning and return to Auto</string>
-    <string name="compat_hint">Select a car to try a compatible profile.\nThe next connection uses it once.\nIf it fails, the last working settings return.</string>
-    <string name="dock_right">Side Dock position</string>
-    <string name="dock_right_note">Only affects the side Dock. Changing sides reloads the car screen.</string>
+    <string name="compat_reset">Clear learned settings and return to Auto</string>
+    <string name="compat_hint">Select a car to test a compatible profile.\nThe next connection tries it once.\nIf it fails, the last working settings are restored.</string>
+    <string name="dock_right">Side dock position</string>
+    <string name="dock_right_note">Only affects the side dock. Changing sides reloads the car screen.</string>
     <string name="banner_privacy">Notification privacy</string>
     <string name="banner_full">Full content</string>
     <string name="banner_app">App only</string>

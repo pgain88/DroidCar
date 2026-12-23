@@ -105,7 +105,12 @@ fun SectionTitle(
         modifier =
             modifier
                 .fillMaxWidth()
-                .padding(start = Defaults.SpaceLarge, end = Defaults.SpaceLarge, top = Defaults.SpaceLarge, bottom = Defaults.SpaceSmall)
+                .padding(
+                    start = Defaults.SpaceLarge,
+                    end = Defaults.SpaceLarge,
+                    top = Defaults.SpaceMedium,
+                    bottom = Defaults.SpaceExtraSmall,
+                )
                 .semantics { heading() },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -199,7 +204,7 @@ fun SettingsItem(
         IconTextRow(
             title = title,
             description = subtitle,
-            modifier = Modifier.padding(Defaults.SpaceLarge),
+            modifier = Modifier.padding(horizontal = Defaults.SpaceLarge, vertical = Defaults.SpaceMedium),
             leading = icon?.let { { ThemedIcon(it) } },
             trailing = status ?: trailing,
         )
@@ -249,7 +254,7 @@ fun SettingsSwitchItem(
         IconTextRow(
             title = title,
             description = subtitle,
-            modifier = Modifier.padding(Defaults.SpaceLarge),
+            modifier = Modifier.padding(horizontal = Defaults.SpaceLarge, vertical = Defaults.SpaceMedium),
             leading = icon?.let { { ThemedIcon(it) } },
             trailing = { ToggleSwitch(checked = checked, onCheckedChange = null, enabled = enabled) },
         )
@@ -377,14 +382,14 @@ fun ExpandableCard(
                 IconTextRow(
                     title = title,
                     description = subtitle,
-                    modifier = Modifier.padding(Defaults.SpaceLarge),
+                    modifier = Modifier.padding(horizontal = Defaults.SpaceLarge, vertical = Defaults.SpaceMedium),
                     leading = icon?.let { { ThemedIcon(it) } },
                     trailing = { ExpandChevron(expanded) },
                 )
             }
             AnimatedVisibility(visible = expanded, enter = Animations.expandFadeEnter, exit = Animations.shrinkFadeExit) {
                 Column(
-                    Modifier.padding(start = Defaults.SpaceLarge, end = Defaults.SpaceLarge, bottom = Defaults.SpaceLarge),
+                    Modifier.padding(start = Defaults.SpaceLarge, end = Defaults.SpaceLarge, bottom = Defaults.SpaceMedium),
                     content = content,
                 )
             }
@@ -399,7 +404,7 @@ fun InfoRow(
     value: String,
     modifier: Modifier = Modifier,
 ) {
-    Row(modifier = modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
             label,
             style = MaterialTheme.typography.bodyMedium,

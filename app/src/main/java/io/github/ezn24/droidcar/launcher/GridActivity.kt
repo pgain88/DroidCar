@@ -367,6 +367,9 @@ class GridActivity : AppCompatActivity() {
                     now?.playing == true ->
                         UiStrings
                             .text(R.string.ui_116)
+                    title == null ->
+                        UiStrings
+                            .text(R.string.ui_113)
                     else -> ""
                 }
         panel.findViewById<ImageView>(R.id.dashPlayPause).setImageResource(
@@ -399,40 +402,63 @@ class GridActivity : AppCompatActivity() {
                 panel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> sizeCover(panel, cover) }
             }
             sizeCover(panel, cover)
+            val dp = resources.displayMetrics.density
+            // Apply corner clipping once so both album art and the idle icon share the same rounded frame.
+            if (cover.clipToOutline != true) {
+                cover.clipToOutline = true
+                cover.outlineProvider =
+                    object : android.view.ViewOutlineProvider() {
+                        override fun getOutline(
+                            view: View,
+                            outline: android.graphics.Outline,
+                        ) {
+                            outline.setRoundRect(
+                                0,
+                                0,
+                                view.width,
+                                view.height,
+                                10 * dp,
+                            )
+                        }
+                    }
+            }
             val art = now?.art
             if (art != null) {
                 // Same bitmap object = same cover: setImageBitmap allocates a drawable and requests a layout each time
                 if (cover.tag !== art) {
+                    cover.background = null
+                    cover.setPadding(0, 0, 0, 0)
+                    cover.imageTintList = null
+                    cover.scaleType = ImageView.ScaleType.CENTER_CROP
                     cover.setImageBitmap(art)
                     cover.tag = art
                 }
                 cover.visibility = View.VISIBLE
-                // Cover corner clipping (outline set once)
-                if (cover.clipToOutline != true) {
-                    cover.clipToOutline = true
-                    val dp = resources.displayMetrics.density
-                    cover.outlineProvider =
-                        object : android.view.ViewOutlineProvider() {
-                            override fun getOutline(
-                                view: View,
-                                outline: android.graphics.Outline,
-                            ) {
-                                outline.setRoundRect(
-                                    0,
-                                    0,
-                                    view.width,
-                                    view.height,
-                                    10 * dp,
-                                )
-                            }
+                cover.setOnClickListener { openMediaApp() }
+            } else if (title == null) {
+                // Idle state: show a muted music icon inside a subtle rounded tile instead of hiding it completely.
+                if (cover.tag != "idle_placeholder") {
+                    val pad = (12 * dp).toInt()
+                    cover.background =
+                        android.graphics.drawable.GradientDrawable().apply {
+                            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                            cornerRadius = 10 * dp
+                            setColor(0x22FFFFFF)
                         }
+                    cover.setPadding(pad, pad, pad, pad)
+                    cover.scaleType = ImageView.ScaleType.FIT_CENTER
+                    cover.setImageResource(R.drawable.ic_music)
+                    cover.imageTintList = android.content.res.ColorStateList.valueOf(0x99FFFFFF.toInt())
+                    cover.tag = "idle_placeholder"
                 }
+                cover.visibility = View.VISIBLE
                 cover.setOnClickListener { openMediaApp() }
             } else {
-                // A track without its cover yet keeps the placeholder (INVISIBLE): content does not jump up and down while the cover
-                // loads asynchronously / between tracks. With nothing playing there is no cover to wait for: GONE, so the
-                // "not playing" text and the controls sit centred in the card instead of below an empty third (user report 2026-11-25)
-                cover.visibility = if (now?.title.isNullOrBlank()) View.GONE else View.INVISIBLE
+                // A track without its cover yet keeps the placeholder (INVISIBLE): content does not jump while artwork loads.
+                cover.background = null
+                cover.setPadding(0, 0, 0, 0)
+                cover.imageTintList = null
+                cover.visibility = View.INVISIBLE
                 cover.tag = null
                 cover.setOnClickListener { openMediaApp() }
             }
@@ -1184,7 +1210,9 @@ class GridActivity : AppCompatActivity() {
                         view: View,
                         outline: android.graphics.Outline,
                     ) {
-                        val base = cardMargin * 1.4f
+                        val base =
+                            io.github.ezn24.droidcar.render.DualDisplayComposer.TILE_CORNER_RADIUS *
+                                VirtualLauncher.gridScale()
                         // Beside a rounded screen corner the card's corner follows it (concentric; Outline paths clip
                         // from Android 13). Radii come in stream pixels for the pane, this view is in grid pixels.
                         if (android.os.Build.VERSION.SDK_INT >= 33) {

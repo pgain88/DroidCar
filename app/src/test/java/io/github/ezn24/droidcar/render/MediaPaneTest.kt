@@ -22,9 +22,9 @@ class MediaPaneTest {
     @Test
     fun landscapePaneMatchesRightCardAndExcludesDockAndMap() {
         val pane = mediaPaneBounds(1344, 756, 88, 900f, false)
-        assertEquals(905f, pane.left, 0.5f)
-        assertEquals(429, pane.width)
-        assertEquals(736, pane.height)
+        assertEquals(900f + DASH_GAP_PX / 2f, pane.left, 0.5f)
+        assertEquals((1344 - CARD_MARGIN_PX - (900f + DASH_GAP_PX / 2f)).toInt(), pane.width)
+        assertEquals(756 - CARD_MARGIN_PX * 2, pane.height)
         assertFalse(pane.contains(80f, 100f))
         assertFalse(pane.contains(899f, 100f))
         assertTrue(pane.contains(1000f, 100f))
@@ -34,10 +34,10 @@ class MediaPaneTest {
     @Test
     fun portraitPaneFitsBelowMapAndAboveBottomDock() {
         val pane = mediaPaneBounds(756, 1256, 0, 830f, true)
-        assertEquals(10f, pane.left, 0f)
-        assertEquals(835f, pane.top, 0.5f)
-        assertEquals(736, pane.width)
-        assertEquals(411, pane.height)
+        assertEquals(CARD_MARGIN_PX.toFloat(), pane.left, 0f)
+        assertEquals(830f + DASH_GAP_PX / 2f, pane.top, 0.5f)
+        assertEquals(756 - CARD_MARGIN_PX * 2, pane.width)
+        assertEquals((1256 - CARD_MARGIN_PX - (830f + DASH_GAP_PX / 2f)).toInt(), pane.height)
         assertFalse(pane.contains(100f, 800f))
         assertFalse(pane.contains(100f, 1256f))
         assertTrue(pane.contains(100f, 1000f))

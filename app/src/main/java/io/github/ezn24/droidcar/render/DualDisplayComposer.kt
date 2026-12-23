@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the code-smell review, P1).
  */
 // CarPlay keeps its dashboard tight against the dock, the screen edge and between cards (user request 2026-12-10; was 16)
-val CARD_MARGIN_PX: Int get() = (10f * DashMetrics.scale * DashMetrics.marginScale).toInt().coerceAtLeast(4)
+val CARD_MARGIN_PX: Int get() = (12f * DashMetrics.scale * DashMetrics.marginScale).toInt().coerceAtLeast(6)
 
 /**
  * Dashboard layout scale (2026-11-17: all stream-pixel constants used to be hard-coded for 1920x720, so at other resolutions
@@ -84,7 +84,7 @@ object DashMetrics {
  * [CARD_MARGIN_PX]: tile content-side edge = handle center - DASH_GAP_PX/2, music-card content-side
  * edge = handle center + DASH_GAP_PX/2 (derived uniformly by VirtualLauncher.dashSplitGeom).
  */
-val DASH_GAP_PX: Float get() = 10f * DashMetrics.scale * DashMetrics.gapScale // was 24, see CARD_MARGIN_PX
+val DASH_GAP_PX: Float get() = 12f * DashMetrics.scale * DashMetrics.gapScale
 
 /**
  * Floating dock (an option since 2026-12-10): a pill like the phone's floating navigation bar, set [CARD_MARGIN_PX] off
@@ -362,7 +362,7 @@ class DualDisplayComposer(
         private const val MAX_REGION_PIXELS = 300_000L
 
         /** Corner radius of the map card and media pane in stream pixels (also the knob focus ring's inner radius). */
-        internal val TILE_CORNER_RADIUS: Float get() = 24f * DashMetrics.scale * DashMetrics.cornerScale
+        internal val TILE_CORNER_RADIUS: Float get() = 20f * DashMetrics.scale * DashMetrics.cornerScale
 
         /** Identity texture matrix for the 2D texture program (the Bitmap vertices are already laid out for the target orientation). */
         private val IDENTITY_ST =
@@ -2104,9 +2104,15 @@ class DualDisplayComposer(
                         mix(splitRight, appRight),
                         mix(splitBottom, appBottom),
                         mix(outHeight - mapPane.top, outHeight.toFloat()),
-                        // The map is content: it keeps its small corners and draws on under a rounded screen corner
-                        // (owner, 2026-12-16: following the corner clipped the map on ChairPlay)
                         cornerRadius = TILE_CORNER_RADIUS * (1f - expanded),
+                        corners =
+                            VirtualLauncher.concentricCorners(
+                                mapPane.left - slide,
+                                mapPane.top,
+                                mapPane.right - slide,
+                                mapPane.bottom,
+                                TILE_CORNER_RADIUS,
+                            ),
                     )
                 }
                 if (showMediaPane &&

@@ -98,8 +98,8 @@ fun SettingsSliderItem(
                 .padding(
                     start = Defaults.SpaceLarge,
                     end = Defaults.SpaceLarge,
-                    top = Defaults.SpaceLarge,
-                    bottom = Defaults.SpaceSmall,
+                    top = Defaults.SpaceMedium,
+                    bottom = Defaults.SpaceExtraSmall,
                 ).then(if (enabled) Modifier else Modifier.alpha(0.45f)),
         ) {
             IconTextRow(
@@ -222,9 +222,9 @@ fun SettingsSegmentItem(
     subtitle: String? = null,
 ) {
     SurfaceCard(shape = shape) {
-        Column(Modifier.padding(Defaults.SpaceLarge)) {
+        Column(Modifier.padding(horizontal = Defaults.SpaceLarge, vertical = Defaults.SpaceMedium)) {
             IconTextRow(title = title, description = subtitle, leading = icon?.let { { ThemedIcon(it) } })
-            Spacer(Modifier.height(Defaults.SpaceMedium))
+            Spacer(Modifier.height(Defaults.SpaceSmall))
             SegmentedChoice(options, selected, onSelect)
         }
     }
@@ -241,7 +241,10 @@ fun SettingsValueItem(
     subtitle: String? = null,
 ) {
     SurfaceCard(shape = shape, onClick = onClick) {
-        Row(Modifier.padding(Defaults.SpaceLarge), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.padding(horizontal = Defaults.SpaceLarge, vertical = Defaults.SpaceMedium),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             if (icon != null) {
                 ThemedIcon(icon)
                 Spacer(Modifier.width(Defaults.SpaceMedium + 4.dp))

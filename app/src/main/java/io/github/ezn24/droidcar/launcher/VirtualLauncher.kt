@@ -801,10 +801,22 @@ object VirtualLauncher {
      * resize does not change density (logical size scales with pixels). Lower bound 120 so the ROM does not reject an abnormal density.
      */
 
-    /** Width of the full-screen map in dp (app area at the map display's density); 0 before a session laid it out. */
+    /**
+     * Width of the full-screen map in dp (app area at the map display's density); 0 before a session laid it out.
+     */
     fun fullMapWidthDp(): Float = if (appAreaWidth <= 0) 0f else appAreaWidth * 160f / MAP_DISPLAY_DPI
 
-    private val MAP_DISPLAY_DPI: Int get() = (200f * DashMetrics.scale).toInt().coerceIn(120, 600)
+    /**
+     * Portrait map panes (~1024-1600px wide) at 200*scale fall under Android's 600dp tablet breakpoint
+     * (~560dp), forcing Google Maps into its phone UI (bottom nav bar + oversized search chips).
+     * Scaling portrait maps to 140*scale yields ~780-800dp width so navigation apps switch to car/tablet layout.
+     */
+    private val MAP_DISPLAY_DPI: Int
+        get() = ((if (splitVertical) 140f else 200f) * DashMetrics.scale).toInt().coerceIn(120, 600)
+
+    /** Media pane density stays at the 200*scale baseline so media controls remain readable. */
+    private val MEDIA_DISPLAY_DPI: Int
+        get() = (200f * DashMetrics.scale).toInt().coerceIn(120, 600)
 
     /**
      * The media display renders at this multiple of its pane in pixels and density: normal apps keep their dp size (just
@@ -2178,7 +2190,7 @@ object VirtualLauncher {
                             "CarPlayMedia",
                             mediaBounds.width * mediaSupersample,
                             mediaBounds.height * mediaSupersample,
-                            MAP_DISPLAY_DPI * mediaSupersample,
+                            MEDIA_DISPLAY_DPI * mediaSupersample,
                             mediaSurface,
                             true,
                         )
@@ -2189,7 +2201,7 @@ object VirtualLauncher {
                             "CarPlayMedia",
                             mediaBounds.width * mediaSupersample,
                             mediaBounds.height * mediaSupersample,
-                            MAP_DISPLAY_DPI * mediaSupersample,
+                            MEDIA_DISPLAY_DPI * mediaSupersample,
                             mediaSurface,
                             DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
                                 DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
@@ -3167,7 +3179,7 @@ object VirtualLauncher {
             if (lastAttach == null || composer !== renderer || mediaDisplayId != mediaId) return false
             val w = width * scale
             val h = height * scale
-            val dpi = MAP_DISPLAY_DPI * scale
+            val dpi = MEDIA_DISPLAY_DPI * scale
             return runCatching {
                 if (displaysViaService) {
                     if (CarInputClient.service?.resizeDisplay(mediaId, w, h, dpi) != true) return false
