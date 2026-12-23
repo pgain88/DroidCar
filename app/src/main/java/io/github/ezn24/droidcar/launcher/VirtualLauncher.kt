@@ -1757,11 +1757,16 @@ object VirtualLauncher {
             DockPrefs.widthPercent(context) / 100f *
                 (if (layout.dockAtBottom) BOTTOM_DOCK_FACTOR else 1f) *
                 verticalDockFactor
+        // Size the dock bar from the canvas short-side design baseline (1160x540 -> 420dpi), matching CarPreview and
+        // VerticalLayoutEditorPage. Using RamDisplayProfile's low stream density (162-220dpi) shrank the portrait status
+        // bar to the 57px floor with 120dpi tiny text/icons on 1024x1410 and 1600x2560 displays.
+        val dockBaseDensityDpi = (420f * minOf(totalWidth, totalHeight) / 540f).coerceIn(120f, 1680f)
+        val dockBaseDensity = dockBaseDensityDpi / 160f
         val thicknessPx =
-            (DOCK_WIDTH_DP * density * dockScale)
+            (DOCK_WIDTH_DP * dockBaseDensity * dockScale)
                 .toInt()
                 .coerceAtLeast((80 * dockScale).toInt().coerceAtLeast(1))
-        val dockDensityDpi = (densityDpi * dockScale).toInt().coerceAtLeast(120)
+        val dockDensityDpi = (dockBaseDensityDpi * dockScale).toInt().coerceAtLeast(120)
         // Head-unit orientation decides dock position: landscape -> left vertical strip; portrait -> bottom bar (user request 2026-10-11)
         dockAtBottom = layout.dockAtBottom
         dockOnRight = !dockAtBottom && DockPrefs.rightHandDrive(context)
@@ -3967,20 +3972,73 @@ object VirtualLauncher {
      * the car shows the gap for well under a second and nothing polls; a detach or rebuild in between (new watch
      * generation) cancels it.
      */
-    fun onCarActivityDestroyed(dock: Boolean) {
+    @Volatile
+    private var shizukuRecoveryListenerRegistered = false
+
+    @Volatile
+    private var pendingReopenDock = false
+
+    @Volatile
+    private var pendingReopenDesktop = false
+
+    private fun ensureShizukuRecoveryListener() {
+        if (shizukuRecoveryListenerRegistered) return
+        synchronized(this) {
+            if (shizukuRecoveryListenerRegistered) return
+            shizukuRecoveryListenerRegistered = true
+            io.github.ezn24.droidcar.shizuku.CarInputClient.addConnectedListener {
+                if (lastAttach == null) return@addConnectedListener
+                if (pendingReopenDock || !DockActivity.current.isAlive()) {
+                    reopenCarActivityWithRetry(dock = true, reason = "Shizuku reconnected")
+                }
+                if (pendingReopenDesktop || !GridActivity.current.isAlive()) {
+                    reopenCarActivityWithRetry(dock = false, reason = "Shizuku reconnected")
+                }
+                requestDecoderRefresh()
+            }
+        }
+    }
+
+    private fun reopenCarActivityWithRetry(
+        dock: Boolean,
+        reason: String,
+    ) {
         if (lastAttach == null) return
         val generation = mapWatchGeneration.get()
         val pkg = appContextRef?.packageName ?: return
+        if (dock) pendingReopenDock = true else pendingReopenDesktop = true
         Bg.run("car-activity-reopen") {
-            Thread.sleep(CAR_ACTIVITY_REOPEN_MS)
-            if (lastAttach == null || mapWatchGeneration.get() != generation) return@run
-            val alive = if (dock) DockActivity.current.isAlive() else GridActivity.current.isAlive()
-            val display = if (dock) dockDisplayId else gridDisplayId
-            if (alive || display < 0) return@run
-            val cls = if (dock) DockActivity::class.java.name else GridActivity::class.java.name
-            val ok = startOn(display, "$pkg/$cls")
-            logSink?.invoke("LAUNCHER: the ${if (dock) "dock" else "desktop"} was closed (from recents?), reopened ok=$ok")
+            val delays = longArrayOf(CAR_ACTIVITY_REOPEN_MS, 1_000L, 2_000L, 4_000L, 6_000L)
+            val label = if (dock) "dock" else "desktop"
+            for ((attempt, delayMs) in delays.withIndex()) {
+                Thread.sleep(delayMs)
+                if (lastAttach == null || mapWatchGeneration.get() != generation) {
+                    if (dock) pendingReopenDock = false else pendingReopenDesktop = false
+                    return@run
+                }
+                val alive = if (dock) DockActivity.current.isAlive() else GridActivity.current.isAlive()
+                val display = if (dock) dockDisplayId else gridDisplayId
+                if (alive || display < 0) {
+                    if (dock) pendingReopenDock = false else pendingReopenDesktop = false
+                    return@run
+                }
+                val cls = if (dock) DockActivity::class.java.name else GridActivity::class.java.name
+                val ok = startOn(display, "$pkg/$cls")
+                logSink?.invoke("LAUNCHER: the $label was closed ($reason), reopen attempt ${attempt + 1}/${delays.size} ok=$ok")
+                if (ok) {
+                    if (dock) pendingReopenDock = false else pendingReopenDesktop = false
+                    requestDecoderRefresh()
+                    return@run
+                }
+                // Make sure Shizuku binder recovery is kicked if the service went away.
+                appContextRef?.let { io.github.ezn24.droidcar.shizuku.CarInputClient.retryAsync(it) }
+            }
         }
+    }
+
+    fun onCarActivityDestroyed(dock: Boolean) {
+        ensureShizukuRecoveryListener()
+        reopenCarActivityWithRetry(dock = dock, reason = "from recents?")
     }
 
     private const val CAR_ACTIVITY_REOPEN_MS = 300L

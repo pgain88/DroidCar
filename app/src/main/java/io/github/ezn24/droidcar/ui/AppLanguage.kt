@@ -8,18 +8,9 @@ import androidx.core.os.LocaleListCompat
 
 /** The preference is persisted by the app and AppCompat syncs all Activities; Service/Application Contexts use the same language. */
 object AppLanguage {
-    fun current(context: Context): String {
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            return context
-                .getSystemService(android.app.LocaleManager::class.java)
-                .applicationLocales
-                .toLanguageTags()
-        }
-        return context
-            .getSharedPreferences("settings", Context.MODE_PRIVATE)
-            .getString("appLanguage", "")
-            .orEmpty()
-    }
+    const val ENGLISH_TAG = "en"
+
+    fun current(context: Context): String = ENGLISH_TAG
 
     fun set(
         context: Context,
@@ -28,22 +19,23 @@ object AppLanguage {
         context
             .getSharedPreferences("settings", Context.MODE_PRIVATE)
             .edit()
-            .putString("appLanguage", tag)
+            .putString("appLanguage", ENGLISH_TAG)
             .apply()
-        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag))
+        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(ENGLISH_TAG))
     }
 
     fun restore(context: Context) {
-        if (android.os.Build.VERSION.SDK_INT < 33) {
-            AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(current(context)))
-        }
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putString("appLanguage", ENGLISH_TAG)
+            .apply()
+        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(ENGLISH_TAG))
     }
 
     fun localized(context: Context): Context {
-        val tag = current(context)
-        if (tag.isEmpty()) return context
         val config = Configuration(context.resources.configuration)
-        config.setLocales(LocaleList.forLanguageTags(tag))
+        config.setLocales(LocaleList.forLanguageTags(ENGLISH_TAG))
         return context.createConfigurationContext(config)
     }
 }

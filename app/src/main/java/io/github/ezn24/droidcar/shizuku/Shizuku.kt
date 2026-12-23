@@ -90,38 +90,38 @@ object ShizukuGate {
         when (state) {
             State.NOT_INSTALLED ->
                 ShizukuGuidance(
-                    title = "需要先安装 Shizuku",
+                    title = "Shizuku must be installed first",
                     message =
-                        "连接车机依赖 Shizuku 提供的 shell 权限：创建虚拟屏、注入触摸、" +
-                            "读取窗口状态都要经过它。\n\n" +
-                            "请先安装 Shizuku App 并按官方说明启动服务（无线调试激活，免 root），" +
-                            "完成后回到这里点「重试检查」。",
+                        "Connecting to the head unit requires shell permissions from Shizuku " +
+                            "to create virtual displays, inject touch input, and read window state.\n\n" +
+                            "Install the Shizuku app and start its service using wireless debugging (no root needed), " +
+                            "then return here and tap \"Retry check\".",
                     primaryLabel = null,
                 )
 
             State.NOT_RUNNING ->
                 ShizukuGuidance(
-                    title = "Shizuku 服务未运行",
+                    title = "Shizuku service is not running",
                     message =
-                        "Shizuku 已安装，但服务当前没有运行，此时连接会失败" +
-                            "（车机没有画面、触摸也不可用）。\n\n" +
-                            "请打开 Shizuku App 点「启动」启动服务（手机重启后需要重新启动一次），" +
-                            "然后回来点「重试检查」。",
-                    primaryLabel = "打开 Shizuku",
+                        "Shizuku is installed, but its service is not currently running. Connecting now will fail " +
+                            "(no video or touch on the head unit).\n\n" +
+                            "Open the Shizuku app and tap \"Start\" (it must be restarted after each phone reboot), " +
+                            "then return here and tap \"Retry check\".",
+                    primaryLabel = "Open Shizuku",
                 )
 
             State.UNAUTHORIZED ->
                 ShizukuGuidance(
-                    title = "未授权本应用使用 Shizuku",
+                    title = "Shizuku permission not granted",
                     message =
-                        "Shizuku 服务已在运行，但本应用还没有获得授权，此时连接会失败" +
-                            "（车机没有画面、触摸也不可用）。\n\n" +
-                            "点「请求授权」并在弹出的窗口中点「允许」；若之前拒绝过，" +
-                            "请到 Shizuku App →「授权应用」里手动允许本应用。",
-                    primaryLabel = "请求授权",
+                        "Shizuku is running, but this app has not been authorized yet. Connecting now will fail " +
+                            "(no video or touch on the head unit).\n\n" +
+                            "Tap \"Request permission\" and allow it in the prompt. If previously denied, " +
+                            "open Shizuku -> \"Authorized applications\" and enable this app manually.",
+                    primaryLabel = "Request permission",
                 )
 
-            State.READY -> ShizukuGuidance("Shizuku 就绪", "", null)
+            State.READY -> ShizukuGuidance("Shizuku ready", "", null)
         }
 }
 
@@ -451,6 +451,17 @@ object CarInputClient {
         }
     }
 
+    private val connectedListeners = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
+
+    /** Register a callback fired on a background thread whenever the UserService connects or reconnects. */
+    fun addConnectedListener(listener: () -> Unit) {
+        connectedListeners.add(listener)
+    }
+
+    fun removeConnectedListener(listener: () -> Unit) {
+        connectedListeners.remove(listener)
+    }
+
     private fun newConnection(): ServiceConnection =
         object : ServiceConnection {
             override fun onServiceConnected(
@@ -488,6 +499,9 @@ object CarInputClient {
                         // across processes; only reaping the process makes them disappear). Runs on a background
                         // thread: it contains shell ps/kill.
                         reapStaleUserServices()
+                        connectedListeners.forEach { listener ->
+                            runCatching { listener() }
+                        }
                     }
                 }
             }

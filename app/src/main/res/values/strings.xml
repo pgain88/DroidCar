@@ -573,8 +573,9 @@
     <string name="aa_cert_import_done">Imported: %1$s</string>
     <string name="aa_cert_import_failed">Import failed: %1$s</string>
     <string name="fgs_channel_name">DroidCar connection</string>
-    <string name="fgs_title">DroidCar is connecting to the car</string>
-    <string name="fgs_text">Waiting for or keeping the car connection; open the app to stop it</string>
+    <string name="fgs_title">DroidCar is running</string>
+    <string name="fgs_text">Keeping the car connection active</string>
+    <string name="fgs_action_terminate">Terminate</string>
     <string name="pure_black_title">Pure black dark mode</string>
     <string name="pure_black_desc">Dark mode on a pure black background (saves power on OLED)</string>
     <string name="hero_detail_screen">Screen</string>

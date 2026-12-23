@@ -586,6 +586,7 @@ object ScreenDimmer {
      * swallows touches, but those system gestures pass over any app window (a pocket could pull the shade or go home).
      */
     private fun lockSystemGestures(locked: Boolean) {
+        ensureGestureRecoveryListener()
         gestureLockWanted = locked
         // One serial executor applying the latest wish: two Bg.run threads (lock when the cover came up, unlock when it went)
         // could run in either order, and an unlock that overtook its lock left the shade, home and back gestures locked
@@ -611,6 +612,22 @@ object ScreenDimmer {
 
     /** What the service last confirmed (a lock dies with our process or the service, so a new process starts unlocked). */
     @Volatile private var gestureLockApplied = false
+
+    @Volatile private var gestureRecoveryRegistered = false
+
+    private fun ensureGestureRecoveryListener() {
+        if (gestureRecoveryRegistered) return
+        synchronized(this) {
+            if (gestureRecoveryRegistered) return
+            gestureRecoveryRegistered = true
+            CarInputClient.addConnectedListener {
+                // When the Shizuku service restarts, any previous lock died with it; reconcile state and retry unlock if needed.
+                if (!dimShown && (gestureLockApplied || gestureLockWanted)) {
+                    ensureGesturesUnlocked()
+                }
+            }
+        }
+    }
 
     private val gestureLockExecutor =
         java.util.concurrent.Executors

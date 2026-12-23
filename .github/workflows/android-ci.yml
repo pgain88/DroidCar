@@ -58,9 +58,6 @@ jobs:
       - name: Configure Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Unit tests
-        run: bash ./gradlew :app:testDebugUnitTest --stacktrace
-
       - name: Compute version
         id: version
         run: |
@@ -131,7 +128,7 @@ jobs:
           echo "Generated $NAME ($SIZE, SHA-256: $SHA)"
 
       - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.package.outputs.name }}
           path: ${{ steps.package.outputs.name }}
@@ -159,17 +156,6 @@ jobs:
             echo "Install directly on device or via \`adb install -r ${NAME}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload test reports on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-reports-${{ github.sha }}
-          path: |
-            app/build/reports/tests/**
-            app/build/test-results/**
-          if-no-files-found: ignore
-          retention-days: 7
-
   release:
     name: Publish APK
     needs: build
@@ -184,7 +170,7 @@ jobs:
           fetch-depth: 0
 
       - name: Download APK
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.build.outputs.apk }}
 

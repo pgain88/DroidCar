@@ -285,10 +285,9 @@ internal object LetterboxCardPainter {
     /** Minimum card width: determined by the measured widths of the button text and title. */
     fun minWidthPx(density: Float): Float {
         val button = textPaint(BUTTON_SP * density, Color.WHITE, bold = true)
-        val buttonW = button.measureText("强制重启") + 2f * BUTTON_PAD_H_DP * density
+        val buttonW = button.measureText("Restart") + 2f * BUTTON_PAD_H_DP * density
         val title = textPaint(TITLE_SP * density, Color.WHITE, bold = true)
-        // Title must fit at least 5 CJK characters (any narrower and it breaks into single characters per line)
-        val titleW = title.measureText("横屏未生效")
+        val titleW = title.measureText("Portrait mode")
         return 2f * PAD_H_DP * density + maxOf(buttonW, titleW)
     }
 
@@ -309,9 +308,9 @@ internal object LetterboxCardPainter {
         if (width < minWidthPx(density)) return null
         val (titleText, bodyText, buttonText) =
             when (state) {
-                LetterboxCardState.NORMAL -> Triple("横屏未生效", "仍是竖屏窗口", "强制重启")
-                LetterboxCardState.BUSY -> Triple("正在重启", "将以横屏打开", "请稍候")
-                LetterboxCardState.FAILED -> Triple("仍然竖屏", "可能不支持", "关闭")
+                LetterboxCardState.NORMAL -> Triple("Portrait mode", "Still vertical", "Restart")
+                LetterboxCardState.BUSY -> Triple("Restarting", "Opening wide", "Please wait")
+                LetterboxCardState.FAILED -> Triple("Still vertical", "May not fit", "Dismiss")
             }
         val titlePaint = textPaint(TITLE_SP * density, TITLE_COLOR, bold = true)
         val bodyPaint = textPaint(BODY_SP * density, BODY_COLOR, bold = false)

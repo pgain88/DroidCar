@@ -149,9 +149,9 @@ object AndroidAutoController {
         // still on its own network; the car's Wi-Fi comes later and only this app's car sockets use it)
         io.github.ezn24.droidcar.aa.cert.CertificateAutoUpdate
             .maybeRefresh(ctx)
-        // The bench server is an abstract socket any local app can reach: debug builds only, or opted in from adb with
-        // `adb shell setprop debug.droidcar.aa_bench 1` (release builds used to open it on every connect)
-        if (benchServerAllowed()) {
+        // The bench server is an abstract socket any local app can reach: controlled from the Dev menu on release builds
+        // (or opted in from adb with `adb shell setprop debug.droidcar.aa_bench 1`).
+        if (benchServerAllowed(ctx)) {
             runCatching {
                 server = TcpServer(lan = false) { transport -> runSession(transport, "adb bench", wireless = false) }.also { it.start() }
                 log(
@@ -166,8 +166,8 @@ object AndroidAutoController {
             }
     }
 
-    private fun benchServerAllowed(): Boolean =
-        io.github.ezn24.droidcar.BuildConfig.DEBUG ||
+    private fun benchServerAllowed(ctx: Context): Boolean =
+        io.github.ezn24.droidcar.util.DevOptionsPrefs.benchServerEnabled(ctx) ||
             runCatching {
                 Class
                     .forName("android.os.SystemProperties")

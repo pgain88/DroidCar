@@ -290,8 +290,8 @@ class OrientationPanelFragment : SettingsPanelFragment() {
                 .text(R.string.ui_117) +
             UiStrings
                 .text(R.string.ui_118) +
-            "当前 Android ${android.os.Build.VERSION.RELEASE}" +
-            "（SDK ${android.os.Build.VERSION.SDK_INT}），开关置灰不可用。"
+            "Current Android ${android.os.Build.VERSION.RELEASE}" +
+            " (SDK ${android.os.Build.VERSION.SDK_INT}), toggles disabled."
         // A dimmed column conveys "not operable"; click events are intercepted in OriHolder by supported
         list?.alpha = 0.38f
         index?.alpha = 0.38f
@@ -318,9 +318,9 @@ class OrientationPanelFragment : SettingsPanelFragment() {
         banner.visibility = View.VISIBLE
         // Component keys (containing /) are long: show only the package-name part, keep the full key for the dialog
         val summary =
-            orphans.take(3).joinToString("、") { it.substringBefore('/') } +
-                if (orphans.size > 3) " 等 ${orphans.size} 个" else ""
-        banner.text = "另有 ${orphans.size} 个列表外的横屏残留：$summary\n点击清除"
+            orphans.take(3).joinToString(", ") { it.substringBefore('/') } +
+                if (orphans.size > 3) " and ${orphans.size} total" else ""
+        banner.text = "${orphans.size} unlisted landscape overrides left over: $summary\nTap to clear"
         banner.setOnClickListener {
             val host = activity ?: return@setOnClickListener
             DarkMessageDialog.show(
@@ -489,7 +489,7 @@ class OrientationPanelFragment : SettingsPanelFragment() {
                                 UiStrings
                                     .text(R.string.ui_119),
                             message =
-                                "「${entry.label}」的系统侧横屏覆盖仍在生效（可能是卸载前的残留）。" +
+                                "System landscape override for \"${entry.label}\" is still active (may be left over from before uninstall)." +
                                     UiStrings
                                         .text(R.string.ui_129),
                             actions =

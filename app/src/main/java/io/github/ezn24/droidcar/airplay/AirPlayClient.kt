@@ -657,7 +657,12 @@ class AirPlayClient(
 
     /** Takes the car's changeModes into [modes] and builds the reply it waits for: status 0 and the new state. */
     private fun answerChangeModes(params: Any?): ByteArray {
+        val wasWithCar = modes.screen.withCar
         modes = modes.after(params, android.os.SystemClock.uptimeMillis())
+        val nowWithCar = modes.screen.withCar
+        if (wasWithCar != nowWithCar) {
+            runCatching { onScreenOwnershipChanged?.invoke(nowWithCar) }
+        }
         return BinaryPlist.encode(linkedMapOf("status" to 0L, "params" to modes.toParams()))
     }
 
@@ -727,7 +732,10 @@ class AirPlayClient(
         val now = android.os.SystemClock.uptimeMillis()
         val next = modes.copy(screen = modes.screen.after(ModeTransfer.TAKE, now), audio = modes.audio.after(ModeTransfer.BORROW, now))
         val handed = postModes(next)
-        if (handed) modes = next
+        if (handed) {
+            modes = next
+            runCatching { onScreenOwnershipChanged?.invoke(true) }
+        }
         log("OEM: requestUI ok=$ui + modesChanged screen -> car ok=$handed")
         return ui
     }
@@ -761,7 +769,11 @@ class AirPlayClient(
         val wasHanded = screenHandedToCar
         modes = modes.copy(screen = ScreenOwnership(since = android.os.SystemClock.uptimeMillis()), audio = ScreenOwnership())
         val ok = assertModes()
-        if (wasHanded) log("OEM: screen taken back ($reason) ok=$ok")
+        if (wasHanded) {
+            log("OEM: screen taken back ($reason) ok=$ok")
+            runCatching { onScreenOwnershipChanged?.invoke(false) }
+            runCatching { onRequestUI?.invoke() }.onFailure { log("AIRPLAY: screen reclaim re-prime failed - ${it.message}") }
+        }
         return ok
     }
 
@@ -1756,6 +1768,9 @@ class AirPlayClient(
      * be re-primed with VideoConfig + a fresh IDR (reference 853f400/1d7a4e6).
      */
     var onRequestUI: (() -> Unit)? = null
+
+    /** Called when the main CarPlay screen ownership moves to the car (true) or back to CarPlay (false). */
+    var onScreenOwnershipChanged: ((withCar: Boolean) -> Unit)? = null
 
     /** 0x4E0E USB transport id on the Wi-Fi tunnel; null = [AdapterTransportId] (the same id the Bluetooth session sends). */
     @Volatile
@@ -2925,9 +2940,20 @@ class AirPlayClient(
                                 diagnostics.command(command["type"])
                                 if (AdapterMode.active && command["type"] == "requestUI") {
                                     onAdapterRequestUI()
-                                } else if (command["type"] == "requestUI" && screenHandedToCar) {
-                                    // The car's CarPlay button: take the screen back off the event reader thread
-                                    adapterUiTx.execute { takeScreenBack("car requestUI") }
+                                } else if (command["type"] == "requestUI") {
+                                    if (screenHandedToCar) {
+                                        // The car's CarPlay button: take the screen back off the event reader thread
+                                        adapterUiTx.execute { takeScreenBack("car requestUI") }
+                                    } else {
+                                        // Even if we already think we own the screen (e.g. right after connect or after a
+                                        // head-unit decoder reset), push VideoConfig + a fresh IDR frame immediately.
+                                        adapterUiTx.execute {
+                                            log("OEM: car requestUI -> re-priming video stream with VideoConfig + IDR")
+                                            assertModes()
+                                            runCatching { onRequestUI?.invoke() }
+                                                .onFailure { log("AIRPLAY: requestUI re-prime failed - ${it.message}") }
+                                        }
+                                    }
                                 }
                                 onCommand(command)
                             } catch (error: Exception) {

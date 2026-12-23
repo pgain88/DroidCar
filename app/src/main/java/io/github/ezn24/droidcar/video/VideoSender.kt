@@ -111,7 +111,7 @@ class VideoSender(
     private val adapterMode = AdapterMode.active
 
     internal val avc: Boolean get() = !useHevc
-    private val resendsConfig: Boolean get() = adapterMode
+    private val resendsConfig: Boolean get() = true
 
     /** [resendsConfig]: holds old-GOP frames until the re-prime IDR (see [reprime]). */
     private val rePrimeGate = RePrimeGate()
@@ -612,6 +612,7 @@ class VideoSender(
         output.flush()
         configSent = true
         framesDroppedBeforeConfig = 0
+        if (resendsConfig) lastConfigMessage = header + body
         log(
             "VIDEO: OK VideoConfig(HEVC) sent " +
                 "hvcC=${record.size}B (VPS ${vps.size}B/SPS ${sps.size}B/PPS ${pps.size}B, " +

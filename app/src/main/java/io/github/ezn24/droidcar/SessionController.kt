@@ -761,7 +761,7 @@ object SessionController {
                     connector.onNetworkLost = { ssid ->
                         boundCarSsid = null
                         phaseHint = UiStrings.format(R.string.phase_02, ssid)
-                        uiHintSink?.invoke("车机热点 \"$ssid\" 已断开——请重新启动连接")
+                        uiHintSink?.invoke("Head-unit hotspot \"$ssid\" disconnected — please reconnect")
                         appendLog(">>> head-unit hotspot \"$ssid\" disconnected - this session must reconnect")
                     }
                 }
@@ -2134,17 +2134,17 @@ object SessionController {
         val open =
             askWifiJoinChoice(
                 DialogSpec(
-                    title = "WiFi 未开启",
-                    message = "连接车机热点需要打开手机 WLAN。是否打开 WLAN 设置？",
-                    positive = "打开 WLAN 设置",
-                    negative = "取消",
+                    title = "Wi-Fi is off",
+                    message = "Turn on Wi-Fi to connect to the head unit hotspot. Open Wi-Fi settings?",
+                    positive = "Open Wi-Fi Settings",
+                    negative = "Cancel",
                 ),
             )
         if (connectCancelled) return false
         when (open) {
             true -> {
                 openWlanSettings()
-                uiHintSink?.invoke("请在 WLAN 设置中打开 WiFi 开关")
+                uiHintSink?.invoke("Turn on Wi-Fi in Settings")
             }
 
             false -> {
@@ -2189,13 +2189,13 @@ object SessionController {
         val choice =
             askWifiJoinChoice(
                 DialogSpec(
-                    title = "未能加入车机热点",
+                    title = "Could not join head-unit hotspot",
                     message =
-                        "自动加入 \"${wifi.ssid}\" 没有成功（热点可能不在范围内，或系统拒绝了连接）。\n\n" +
-                            "「重试」会再自动加入一次（先走免弹窗的静默路径，仍不行才会弹系统确认框）；" +
-                            "也可以到 WLAN 设置手动连接（密码已复制到剪贴板）。",
-                    positive = "重试",
-                    negative = "打开 WLAN 设置",
+                        "Auto-joining \"${wifi.ssid}\" failed (the hotspot may be out of range, or the system declined).\n\n" +
+                            "\"Retry\" tries auto-joining again (silent path first, then system prompt if needed). " +
+                            "You can also connect manually in Wi-Fi Settings (password copied to clipboard).",
+                    positive = "Retry",
+                    negative = "Open Wi-Fi Settings",
                 ),
             )
         if (connectCancelled) return
@@ -2269,12 +2269,12 @@ object SessionController {
         val choice =
             askWifiJoinChoice(
                 DialogSpec(
-                    title = "连接车机热点",
+                    title = "Connect to head-unit hotspot",
                     message =
-                        "将自动加入 \"${wifi.ssid}\" 热点。该热点无互联网，系统可能自动切回原 WiFi。" +
-                            "\n\n出现断连时，请到 WLAN 设置中主动连接 \"${wifi.ssid}\"（手动连接不会被切回）。",
-                    positive = "继续自动加入",
-                    negative = "打开 WLAN 设置",
+                        "Will auto-join \"${wifi.ssid}\". This hotspot has no internet access, so Android may switch back to your previous Wi-Fi.\n\n" +
+                            "If it disconnects, join \"${wifi.ssid}\" manually in Wi-Fi Settings (manual connections stay pinned).",
+                    positive = "Continue Auto-Join",
+                    negative = "Open Wi-Fi Settings",
                 ),
             )
         if (connectCancelled) return
@@ -2328,7 +2328,7 @@ object SessionController {
             Thread.sleep(800)
         }
         phaseHint = UiStrings.format(R.string.phase_25, wifi.ssid)
-        uiHintSink?.invoke("未能在热点驻留——请到 WLAN 设置中主动连接 ${wifi.ssid}")
+        uiHintSink?.invoke("Could not stay on hotspot — join ${wifi.ssid} manually in Wi-Fi Settings")
         appendLog(
             ">>> WiFi auto-join timed out (the system may have switched back to the original WiFi) - " +
                 "join \"${wifi.ssid}\" manually in Settings > WLAN (a manual connection is not switched back automatically)",
@@ -2433,7 +2433,7 @@ object SessionController {
                 runCatching {
                     io.github.ezn24.droidcar.util.PhoneClipboard
                         .copy(ctx, "carplay-wifi", passphrase)
-                    uiHintSink?.invoke("热点密码已复制（${passphrase.length} 位）——粘贴到密码框即可")
+                    uiHintSink?.invoke("Hotspot password copied (${passphrase.length} chars) — paste it in Wi-Fi Settings")
                 }
             }
         }
@@ -2735,9 +2735,9 @@ object SessionController {
         )
         uiHintSink?.invoke(
             if (after.disabled) {
-                "本车机所有音频档位都导致断开，下次连接会重新尝试"
+                "All audio tiers caused disconnects on this head unit; next connect will retry all tiers"
             } else {
-                "该音频档位导致断开，已记录；重连会自动换档"
+                "This audio tier caused a disconnect and was recorded; reconnect will switch tiers automatically"
             },
         )
     }
@@ -2970,12 +2970,12 @@ object SessionController {
                 val choice =
                     askWifiJoinChoice(
                         DialogSpec(
-                            title = "检测到已连接 $ssid",
+                            title = "Connected to $ssid",
                             message =
-                                "车机尚未经蓝牙下发连接信息（0x4301）。是否把当前网络 \"$ssid\" 当车机热点，" +
-                                    "直接尝试 mDNS/网关连接？（点「继续等待」则保持蓝牙保活等车机下发）",
-                            positive = "按车机热点继续",
-                            negative = "继续等待",
+                                "The head unit has not sent Wi-Fi info over Bluetooth yet (0x4301). Treat \"$ssid\" as the head-unit hotspot " +
+                                    "and try mDNS/gateway now? (Choose \"Keep waiting\" to keep listening over Bluetooth.)",
+                            positive = "Use This Hotspot",
+                            negative = "Keep Waiting",
                         ),
                     )
                 if (choice == true && !connectCancelled && !sessionStarting.get()) {
@@ -3315,9 +3315,23 @@ object SessionController {
                             created.onTunnelControlSessionComplete = {
                                 scheduleModesReclaim(created)
                             }
-                            // Wireless CarPlay adapter: re-prime the decoder when the box brings
-                            // CarPlay back (it tears its decoder down while native owns the screen).
-                            created.onRequestUI = { videoSender?.reprime("requestUI") }
+                            // Re-prime the decoder when the car or adapter brings CarPlay back (head units may tear down
+                            // their decoder while native UI owns the screen).
+                            created.onRequestUI = {
+                                videoSender?.reprime("requestUI")
+                                VirtualLauncher.requestDecoderRefresh()
+                            }
+                            created.onScreenOwnershipChanged = { withCar ->
+                                if (currentClient === created && !created.cancelled) {
+                                    phaseHint =
+                                        if (withCar) {
+                                            "Vehicle UI is active — tap CarPlay on the car screen to return"
+                                        } else {
+                                            UiStrings.text(R.string.phase_33)
+                                        }
+                                    if (!withCar) VirtualLauncher.requestDecoderRefresh()
+                                }
+                            }
                             // After disableBluetooth the box moves iAP2 to Wi-Fi; release RFCOMM once
                             // the tunnel is up, or 10 s after disableBluetooth in case it waits for us.
                             created.onBluetoothReleasable = { reason ->
@@ -3896,12 +3910,24 @@ object SessionController {
                                             io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile
                                                 .resolve(it, setup.displayWidth, setup.displayHeight)
                                         } ?: io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.AUTO
-                                    val baseW = if (ramProfile != io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.AUTO &&
-                                        appContext?.let { io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.selected(it) } != io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.AUTO
-                                    ) ramProfile.widthPx else setup.displayWidth
-                                    val baseH = if (ramProfile != io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.AUTO &&
-                                        appContext?.let { io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.selected(it) } != io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.AUTO
-                                    ) ramProfile.heightPx else setup.displayHeight
+                                    val selectedProfile =
+                                        appContext?.let {
+                                            io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile
+                                                .selected(it)
+                                        } ?: io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.AUTO
+                                    // Never override the stream above the head unit's advertised canvas: sending 1600x2560 (L5.1)
+                                    // to a head unit expecting 1024x1410 can produce a blank screen in the car decoder.
+                                    // The Ram profile still drives app density, target dp, and safe-area margins.
+                                    val baseW = setup.displayWidth
+                                    val baseH = setup.displayHeight
+                                    if (selectedProfile != io.github.ezn24.droidcar.launcher.settings.RamDisplayProfile.AUTO &&
+                                        (selectedProfile.widthPx != baseW || selectedProfile.heightPx != baseH)
+                                    ) {
+                                        appendLog(
+                                            "DISPLAY: profile ${selectedProfile.shortLabel} (${selectedProfile.widthPx}x${selectedProfile.heightPx}) " +
+                                                "clamped to head unit native ${baseW}x$baseH for decoder compatibility",
+                                        )
+                                    }
                                     // After scaling, round down to an even number (H.264 requirement)
                                     val streamW =
                                         ((baseW * scale).toInt().coerceAtLeast(320) / 2) * 2
@@ -4153,7 +4179,7 @@ object SessionController {
                             // "auto-disconnect after connecting" with no way to tell the session setup failed.
                             phaseHint = UiStrings.text(R.string.phase_34)
                             appendLog("AIRPLAY: session setup failed - closing the control channel actively, this round ends")
-                            uiHintSink?.invoke("接收端拒绝了会话建立（SETUP）——请查看日志中的 deviceID 提示")
+                            uiHintSink?.invoke("Receiver rejected session setup (SETUP) — check the deviceID hint in logs")
                             runCatching { client.close() }
                         }
                     }
@@ -4273,7 +4299,7 @@ object SessionController {
         if (!connectCancelled) {
             phaseHint = UiStrings.format(R.string.phase_36, wifi.ssid)
             appendLog(">>> Timed out waiting for the head-unit hotspot - join \"${wifi.ssid}\" in Settings > WLAN and reconnect")
-            uiHintSink?.invoke("未连上车机热点 \"${wifi.ssid}\"——请到 WLAN 设置中主动连接")
+            uiHintSink?.invoke("Not connected to head-unit hotspot \"${wifi.ssid}\" — join it manually in Wi-Fi Settings")
         }
         onBound(false)
     }

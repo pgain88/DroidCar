@@ -1120,7 +1120,7 @@ class Iap2SenderSession(
         }
         val announced = !leftOut(Iap2MessageIds.WIRELESS_CARPLAY_UPDATE)
         if (announced) send(Iap2MessageIds.WIRELESS_CARPLAY_UPDATE, Iap2Csm.u8(0, 1))
-        send(Iap2MessageIds.DEVICE_LANGUAGE_UPDATE, Iap2Csm.string(0, "zh-CN"))
+        send(Iap2MessageIds.DEVICE_LANGUAGE_UPDATE, Iap2Csm.string(0, "en-US"))
         send(Iap2MessageIds.DEVICE_INFORMATION_UPDATE, Iap2Csm.string(0, deviceName))
         send(Iap2MessageIds.DEVICE_TIME_UPDATE, deviceTime())
         send(

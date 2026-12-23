@@ -54,6 +54,7 @@ fun CallAndShizukuDevSection(model: PhoneUiModel) {
     var micGainDb by remember { mutableStateOf(AudioGain.micGainDb) }
     var callHistory by remember { mutableStateOf(DevOptionsPrefs.callVerdictHistory(context)) }
     var noShizuku by remember { mutableStateOf(DevOptionsPrefs.noShizukuMode(context)) }
+    var benchServer by remember { mutableStateOf(DevOptionsPrefs.benchServerEnabled(context)) }
     val isModeB = callMode == DevOptionsPrefs.CallAudioMode.MODE_B_BT_HFP
 
     Column(verticalArrangement = Arrangement.spacedBy(Defaults.SpaceSmall)) {
@@ -149,26 +150,43 @@ fun CallAndShizukuDevSection(model: PhoneUiModel) {
         )
 
         SettingsGroup(
-            listOf { s ->
-                SettingsSwitchItem(
-                    title = "Optional No-Shizuku mode",
-                    subtitle =
-                        if (noShizuku) {
-                            "Enabled — allows AA handshake, USB probe, telemetry & MediaProjection audio without Shizuku (no hidden virtual display/touch)"
-                        } else {
-                            "Disabled — Shizuku required for full app projection, touch injection & silent audio capture"
+            listOf(
+                { s ->
+                    SettingsSwitchItem(
+                        title = "Optional No-Shizuku mode",
+                        subtitle =
+                            if (noShizuku) {
+                                "Enabled — allows AA handshake, USB probe, telemetry & MediaProjection audio without Shizuku (no hidden virtual display/touch)"
+                            } else {
+                                "Disabled — Shizuku required for full app projection, touch injection & silent audio capture"
+                            },
+                        checked = noShizuku,
+                        onToggle = {
+                            noShizuku = it
+                            DevOptionsPrefs.setNoShizukuMode(context, it)
+                            model.snack(if (it) "No-Shizuku mode enabled" else "Shizuku required again")
                         },
-                    checked = noShizuku,
-                    onToggle = {
-                        noShizuku = it
-                        DevOptionsPrefs.setNoShizukuMode(context, it)
-                        model.snack(if (it) "No-Shizuku mode enabled" else "Shizuku required again")
-                    },
-                    icon = R.drawable.ic_shizuku_shield,
-                    shape = s,
-                    modifier = Modifier.testTag("no_shizuku_mode_switch"),
-                )
-            },
+                        icon = R.drawable.ic_shizuku_shield,
+                        shape = s,
+                        modifier = Modifier.testTag("no_shizuku_mode_switch"),
+                    )
+                },
+                { s ->
+                    SettingsSwitchItem(
+                        title = "Local ADB bench server",
+                        subtitle = "Open @aare_hu abstract socket for desktop head-unit testing on next AA connect (off by default)",
+                        checked = benchServer,
+                        onToggle = {
+                            benchServer = it
+                            DevOptionsPrefs.setBenchServerEnabled(context, it)
+                            model.snack(if (it) "ADB bench server enabled (next AA connect)" else "ADB bench server disabled")
+                        },
+                        icon = R.drawable.ic_terminal,
+                        shape = s,
+                        modifier = Modifier.testTag("dev_bench_server_switch"),
+                    )
+                },
+            ),
         )
     }
 }

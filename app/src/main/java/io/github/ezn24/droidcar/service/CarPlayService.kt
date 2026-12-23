@@ -59,6 +59,8 @@ class CarPlayService : Service() {
         wifiLock = null
     }
 
+    private val terminating = java.util.concurrent.atomic.AtomicBoolean(false)
+
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     private val autoStopRunnable =
@@ -94,6 +96,13 @@ class CarPlayService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
+        if (intent?.action == ACTION_TERMINATE) {
+            performTerminate()
+            return START_NOT_STICKY
+        }
+        if (terminating.get()) {
+            return START_NOT_STICKY
+        }
         // Leaving the car: car Bluetooth ACL disconnected (delivered via startService: while the service runs the process is
         // already in foreground service state,
         // not subject to background start limits). disconnect internally does stopService -> onDestroy.
@@ -287,6 +296,47 @@ class CarPlayService : Service() {
         super.onDestroy()
     }
 
+    private fun performTerminate() {
+        if (!terminating.compareAndSet(false, true)) return
+        fileLog("SVC: Terminate requested from notification — shutting down app and all background tasks")
+        cancelPendingAutoStop()
+        releaseLocks()
+        // Remove the foreground notification immediately so the user gets instant feedback.
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        runCatching {
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID)
+        }
+        val app = applicationContext
+        Thread(
+            {
+                runCatching { SessionController.disconnect(app, byUser = true) }
+                    .onFailure { fileLog("SVC: terminate disconnect error - ${it.message}") }
+                runCatching {
+                    io.github.ezn24.droidcar.shizuku.CarInputClient
+                        .reapStaleUserServices()
+                }
+                // Close and remove all open app tasks from recents.
+                runCatching {
+                    val am = app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                    am.appTasks.forEach { task -> runCatching { task.finishAndRemoveTask() } }
+                }
+                releaseLocks()
+                // Clear any remaining media projection reference.
+                runCatching { mediaProjection?.stop() }
+                mediaProjection = null
+                pendingProjectionResult = null
+                stopSelf()
+                fileLog("SVC: Terminate complete — exiting process")
+                android.os.Process.killProcess(android.os.Process.myPid())
+                kotlin.system.exitProcess(0)
+            },
+            "app-terminate",
+        ).apply {
+            isDaemon = false
+            start()
+        }
+    }
+
     /** Key events such as the projection lifecycle: written to both logcat and file (under HKS the file is the only readable channel). */
     private fun fileLog(message: String) {
         android.util.Log.i("CarPlayService", message)
@@ -309,6 +359,10 @@ class CarPlayService : Service() {
          * CarBluetoothReceiver).
          */
         const val ACTION_AUTO_STOP_SESSION = "io.github.ezn24.droidcar.action.AUTO_STOP"
+
+        /** Full hard stop requested from the ongoing notification's Terminate button. */
+        const val ACTION_TERMINATE = "io.github.ezn24.droidcar.action.TERMINATE"
+        private const val TERMINATE_REQUEST_CODE = 1001
 
         /**
          * Teardown grace period after the car ACL drops while connecting (our own RFCOMM attempts make the ACL connect and drop
@@ -354,7 +408,7 @@ class CarPlayService : Service() {
                     getString(R.string.fgs_channel_name),
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description = "保持与车机的连接"
+                    description = "Keeps the connection to the head unit active"
                     setShowBadge(false)
                 },
             )
@@ -369,13 +423,29 @@ class CarPlayService : Service() {
                 },
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
             )
+        val terminateIntent =
+            android.app.PendingIntent.getService(
+                this,
+                TERMINATE_REQUEST_CODE,
+                Intent(this, CarPlayService::class.java).apply {
+                    action = ACTION_TERMINATE
+                },
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+            )
         return NotificationCompat
             .Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle(getString(R.string.fgs_title))
             .setContentText(getString(R.string.fgs_text))
             .setContentIntent(contentIntent)
-            .setAutoCancel(false)
+            .addAction(
+                NotificationCompat.Action
+                    .Builder(
+                        android.R.drawable.ic_menu_close_clear_cancel,
+                        getString(R.string.fgs_action_terminate),
+                        terminateIntent,
+                    ).build(),
+            ).setAutoCancel(false)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()

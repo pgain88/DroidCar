@@ -75,6 +75,7 @@ object DevOptionsPrefs {
     private const val KEY_CALL_VERDICT_HISTORY = "dev_call_verdict_history"
     private const val KEY_NO_SHIZUKU_MODE = "dev_no_shizuku_mode"
     private const val KEY_USB_PROBE_ONLY = "dev_usb_probe_only"
+    private const val KEY_BENCH_SERVER = "dev_aa_bench_server"
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -280,4 +281,12 @@ object DevOptionsPrefs {
         context: Context,
         enabled: Boolean,
     ) = prefs(context).edit().putBoolean(KEY_USB_PROBE_ONLY, enabled).apply()
+
+    /** Allows opening the local ADB bench head-unit socket (@aare_hu) on release builds from the Dev menu. */
+    fun benchServerEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_BENCH_SERVER, false)
+
+    fun setBenchServerEnabled(
+        context: Context,
+        enabled: Boolean,
+    ) = prefs(context).edit().putBoolean(KEY_BENCH_SERVER, enabled).apply()
 }
